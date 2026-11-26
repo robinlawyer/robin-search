@@ -21,6 +21,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       expediente: {
         anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' }, minItems: 1 }],
         description:
@@ -48,7 +49,7 @@ export async function handler(args) {
   if (!auth.ok) return authPromptResult(auth.loginUrl, auth);
 
   const pedido = args?.expediente ?? args?.carpeta_filtro ?? null;
-  const gate = expedientes.exigirExpediente(pedido);
+  const gate = expedientes.exigirExpediente(pedido, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 
@@ -74,7 +75,7 @@ export async function handler(args) {
     });
   }
   // Lo borrado del disco y aún sin retirar del índice no se lista (search/en-disco.js).
-  const { items: enDisco } = await soloEnDisco(documentos, 'doc_id', (d) => ({ rutaRelativa: d.ruta_relativa }), expediente);
+  const { items: enDisco } = await soloEnDisco(documentos, 'doc_id', () => null, expediente);
   enDisco.sort((a, b) => a.ruta_relativa.localeCompare(b.ruta_relativa));
   return ok({ expediente, total: enDisco.length, documentos: enDisco });
 }

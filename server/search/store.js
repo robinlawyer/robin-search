@@ -1031,19 +1031,21 @@ export function resellar(docId, campos) {
 // `origen` solo se toma lo que sale del contenido (texto, página, vector). También vale sobre sí
 // mismo (origen = destino): el mismo fichero con otra fecha y el mismo contenido. Devuelve cuántos
 // fragmentos escribió, o null si `origen` no está completo (quien llama indexa entonces de cero).
-export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expediente, fechaModificacion }) {
+export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expediente, rutaReal, huella, fechaModificacion }) {
   return conCerrojo(async () => {
     if (!esDocIdValido(origen) || !esDocIdValido(destino)) return null;
     await catalogoAlDia();
     const cab = _cab.get(origen);
     if (!cab) return null;
     const trozos = leerDocCompleto(cab);
-    if (!trozos.length || trozos.length !== cab.n) return null;
+    // La versión del origen puede haber cambiado entre consultar el registro y tomar el cerrojo.
+    if (!trozos.length || trozos.length !== cab.n ||
+        !trozos.every(({ metadata }) => metadata.rutaReal && metadata.huella === huella)) return null;
     // Mismos campos y en el mismo orden que escribe el indexado.
     const lista = trozos.map(({ chunkId, vector, metadata: { texto, pagina } }) => ({
       chunkId,
       vector,
-      metadata: { texto, fichero, rutaRelativa, raiz, expediente, pagina, fechaModificacion },
+      metadata: { texto, fichero, rutaRelativa, raiz, expediente, rutaReal, huella, pagina, fechaModificacion },
     }));
     escribirDoc(destino, lista);
     return lista.length;

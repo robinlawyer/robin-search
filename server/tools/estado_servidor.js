@@ -12,7 +12,7 @@ import * as store from '../search/store.js';
 import * as expedientes from '../expedientes.js';
 import { leerCorreo, leerCuentas } from '../correo/ajustes.js';
 import nube from '../indexer/nube.js';
-import { ok } from './util.js';
+import { ok, fail } from './util.js';
 import { authStatus, avisoSesion, versionMinimaExigida } from '../auth/oauth.js';
 import { estadoMotor } from '../embedder/embedder.js';
 import { estadoOcr } from '../indexer/ocr.js';
@@ -77,7 +77,14 @@ export const definition = {
     'indexado con las causas de sus errores: si algo no se encuentra, mira eso ANTES de ' +
     'concluir que el documento no existe. Úsala para saber qué expedientes hay antes de ' +
     'fijar uno, con listar_expedientes: true para pedir el catálogo completo fuera de un asunto de subcarpetas.',
-  inputSchema: { type: 'object', properties: { listar_expedientes: { type: 'boolean' } } },
+  inputSchema: {
+    type: 'object',
+    properties: {
+      listar_expedientes: { type: 'boolean' },
+      seleccion_id: expedientes.SELECCION_ID,
+      expediente: { anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' }, minItems: 1 }] },
+    },
+  },
   annotations: {
     readOnlyHint: true,
     destructiveHint: false,
@@ -87,8 +94,11 @@ export const definition = {
 };
 
 export async function handler(args = {}) {
-  const seleccion = expedientes.getActivos();
-  const acotado = expedientes.esSeleccionDeSubcarpetas(seleccion);
+  const puerta = args.seleccion_id === undefined ? null : expedientes.exigirExpediente(args.expediente, args.seleccion_id);
+  if (puerta && !puerta.ok) return fail(puerta.error, puerta.extra);
+  const activo = puerta?.expediente ?? expedientes.getActivo();
+  const seleccion = expedientes.normalizarSeleccion(activo);
+  const acotado = Boolean(puerta) || expedientes.esSeleccionDeSubcarpetas(seleccion);
   const raices = acotado
     ? config.roots.filter((raiz) => seleccion.some((id) => expedientes.enAmbito(id, raiz.name)))
     : config.roots;
@@ -136,7 +146,7 @@ export async function handler(args = {}) {
     // Aislamiento por expediente: qué expedientes hay y en cuál se está trabajando.
     expedientes_detectados: catalogo.map((e) => e.expediente),
     expedientes: catalogo,
-    expediente_activo: expedientes.getActivo(),
+    expediente_activo: activo,
     documentos_indexados: cuentas.documentos,
     fragmentos_totales: cuentas.fragmentos,
     ficheros_sin_ocr: cuentas.sinOcr ?? cuentas.sin_ocr,
@@ -310,7 +320,7 @@ export async function handler(args = {}) {
       + 'Se conecta en RobinDesktop → Correo electrónico (la contraseña se guarda en el llavero '
       + 'de este ordenador y nunca se pide por el chat).';
 
-  if (!expedientes.getActivo()) {
+  if (!activo) {
     respuesta.aviso_expediente =
       config.roots.length > 0
         ? 'No hay expediente activo. Fíjalo con elegir_expediente (abre la ventana de carpetas) o ' +

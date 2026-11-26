@@ -61,15 +61,16 @@ function indiceSintetico(datos, carpeta, docs, porDoc = 2) {
     const gen = crypto.randomBytes(6).toString('hex');
     const rel = `${raiz}/E${d % 40}/x${d}.txt`;
     const cab = { v: 1, docId, n: porDoc, dim: 384, gen, expediente: `${raiz}/E${d % 40}`, rutaRelativa: rel, fichero: `x${d}.txt`, raiz };
-    const lineas = [JSON.stringify(cab)];
-    for (let c = 0; c < porDoc; c++) lineas.push(JSON.stringify({ texto: `fragmento ${d}-${c}`, docId, chunkId: c, fichero: cab.fichero, rutaRelativa: rel, expediente: cab.expediente }));
-    fs.writeFileSync(path.join(dir, `${docId}.${gen}.vec`), vec);
-    fs.writeFileSync(path.join(dir, `${docId}.jsonl`), `${lineas.join('\n')}\n`);
     const abs = path.join(carpeta, `E${d % 40}`, `x${d}.txt`);
     fs.mkdirSync(path.dirname(abs), { recursive: true });
     fs.writeFileSync(abs, `x${d}`);
+    const rutaReal = fs.realpathSync.native(abs);
+    const lineas = [JSON.stringify(cab)];
+    for (let c = 0; c < porDoc; c++) lineas.push(JSON.stringify({ texto: `fragmento ${d}-${c}`, docId, chunkId: c, fichero: cab.fichero, rutaRelativa: rel, rutaReal, expediente: cab.expediente }));
+    fs.writeFileSync(path.join(dir, `${docId}.${gen}.vec`), vec);
+    fs.writeFileSync(path.join(dir, `${docId}.jsonl`), `${lineas.join('\n')}\n`);
     const st = fs.statSync(abs);
-    reg[abs] = { docId, raiz, rutaRelativa: rel, size: st.size, mtimeMs: st.mtimeMs, indexedAt: new Date().toISOString(), numChunks: porDoc, numPages: 1, expediente: cab.expediente };
+    reg[abs] = { docId, raiz, rutaRelativa: rel, rutaReal, size: st.size, mtimeMs: st.mtimeMs, indexedAt: new Date().toISOString(), numChunks: porDoc, numPages: 1, expediente: cab.expediente };
   }
   fs.writeFileSync(path.join(datos, 'files.json'), JSON.stringify(reg));
 }

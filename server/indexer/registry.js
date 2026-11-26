@@ -5,7 +5,7 @@
 // Multi-raíz: la CLAVE es la ruta ABSOLUTA del fichero (única entre carpetas distintas).
 // Cada entrada guarda además la raíz y la ruta lógica (`nombreRaíz/rutaRelativa`) que se usa
 // para filtrar y citar. Valor:
-//   { docId, raiz, rutaRelativa, size, mtimeMs, indexedAt, numChunks, numPages, sinOcr }
+//   { docId, raiz, rutaRelativa, rutaReal, size, mtimeMs, indexedAt, numChunks, numPages, sinOcr }
 
 import fs from 'node:fs';
 import crypto from 'node:crypto';
@@ -140,9 +140,9 @@ export function get(absPath) {
 }
 
 // ¿El fichero ha cambiado (o es nuevo) respecto al registro?
-export function isStale(absPath, stat) {
+export function isStale(absPath, stat, rutaReal) {
   const entry = get(absPath);
-  if (!entry) return true;
+  if (!entry?.rutaReal || entry.rutaReal !== rutaReal) return true;
   return entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs;
 }
 

@@ -193,8 +193,8 @@ export async function handler(args = {}) {
     datos.siguiente_paso = SIGUIENTE[fase];
     datos.ficha_legible = asuntos.rutaEspejo(datos.asunto.asunto_id);
   }
-  if (accion === 'activar' || accion === 'crear') {
-    datos.pasa_en_cada_llamada = { expediente: datos.seleccion?.expediente_activo ?? null };
+  if (datos.seleccion?.pasa_en_cada_llamada) {
+    datos.pasa_en_cada_llamada = datos.seleccion.pasa_en_cada_llamada;
   }
   return ok(datos);
 }

@@ -12,7 +12,7 @@
 // Además: primero lo más útil (documentos de texto recientes; imágenes que piden OCR al final),
 // y un fichero con el mismo contenido que otro ya indexado reutiliza sus vectores.
 
-import { dentroDelExpedienteEnDisco } from '../aislamiento-disco.js';
+import { destinoDelExpedienteEnDisco, dentroDelExpedienteEnDisco } from '../aislamiento-disco.js';
 import { esCarpetaDeEscritos } from '../escritos.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -282,14 +282,15 @@ export async function indexFile(absPath, { force = false, paralelo = false } = {
   // estaba en marcha cuando el abogado quitó la carpeta (o un evento rezagado del vigilante)
   // volvería a meter documentos de un cliente que ya no se vigila.
   if (!rootForPath(abs)) return { ruta: path.basename(abs), estado: 'omitido', motivo: 'fuera_de_carpetas' };
-  if (!dentroDelExpedienteEnDisco(abs)) return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'fuera_de_expediente' };
+  const rutaReal = destinoDelExpedienteEnDisco(abs);
+  if (!rutaReal) return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'fuera_de_expediente' };
   let stat;
   try {
-    stat = fs.statSync(abs);
+    stat = fs.statSync(rutaReal);
   } catch {
     return indexFileSinMarca(abs, { force });
   }
-  if (!force && !registry.isStale(abs, stat)) {
+  if (!force && !registry.isStale(abs, stat, rutaReal)) {
     return { ruta: logicalPath(abs), estado: 'sin_cambios' };
   }
   // Fichero de la nube sin descargar: ni se abre. Abrirlo cuesta un timeout de minutos y acaba
@@ -367,10 +368,10 @@ function leerEnSerie(fn) {
 // Huella del CONTENIDO de un fichero más todo lo que decide qué fragmentos salen de él
 // (extensión, troceado, OCR, modelo y versión de RobinSearch, que puede cambiar los lectores).
 // Dos ficheros con la misma huella dan los mismos fragmentos y los mismos vectores.
-async function huellaDe(abs) {
+async function huellaDe(abs, rutaReal) {
   const h = crypto.createHash('sha256');
   await new Promise((resolve, reject) => {
-    fs.createReadStream(abs)
+    fs.createReadStream(rutaReal)
       .on('data', (d) => h.update(d))
       .on('end', resolve)
       .on('error', reject);
@@ -401,7 +402,7 @@ function origenConHuella(huella, abs) {
   // Primero el propio fichero (misma ruta, otra fecha), después cualquier otra copia.
   const candidatos = registry.conHuella(huella).sort((x, y) => (y[0] === abs) - (x[0] === abs));
   for (const [absOrigen, e] of candidatos) {
-    if (!e?.docId) continue;
+    if (!e?.docId || !e.rutaReal) continue;
     if (e.numChunks > 0) {
       const cab = store.cabecera(e.docId);
       if (cab && cab.n === e.numChunks) return { abs: absOrigen, entrada: e };
@@ -416,15 +417,16 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
   const abs = path.resolve(absPath);
   const rutaLogica = logicalPath(abs);
   const root = rootForPath(abs);
-  if (!dentroDelExpedienteEnDisco(abs)) return { ruta: rutaLogica, estado: 'omitido', motivo: 'fuera_de_expediente' };
+  const rutaReal = destinoDelExpedienteEnDisco(abs);
+  if (!rutaReal) return { ruta: rutaLogica, estado: 'omitido', motivo: 'fuera_de_expediente' };
   let stat;
   try {
-    stat = fs.statSync(abs);
+    stat = fs.statSync(rutaReal);
   } catch {
     return { ruta: rutaLogica, estado: 'omitido', motivo: 'no_existe' };
   }
 
-  if (!force && !registry.isStale(abs, stat)) {
+  if (!force && !registry.isStale(abs, stat, rutaReal)) {
     return { ruta: rutaLogica, estado: 'sin_cambios' };
   }
 
@@ -444,7 +446,7 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
   let huella = null;
   if (!force) {
     try {
-      huella = await huellaDe(abs);
+      huella = await huellaDe(abs, rutaReal);
     } catch {
       huella = null;
     }
@@ -455,11 +457,11 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
     _huellasEnCurso.set(huella, new Promise((r) => (alTerminarHuella = r)));
   }
   try {
-    if (huella) {
-      const r = await reutilizar({ abs, stat, huella, docId, root, rutaLogica, expediente });
+    if (huella && mismoFichero(rutaReal, stat)) {
+      const r = await reutilizar({ abs, rutaReal, stat, huella, docId, root, rutaLogica, expediente });
       if (r) return r;
     }
-    return await indexarContenido({ abs, stat, huella, docId, root, rutaLogica, expediente, marca });
+    return await indexarContenido({ abs, rutaReal, stat, huella, docId, root, rutaLogica, expediente, marca });
   } finally {
     if (huella) {
       _huellasEnCurso.delete(huella);
@@ -468,11 +470,12 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
   }
 }
 
-function entradaBase({ abs, stat, docId, root, rutaLogica, expediente }) {
+function entradaBase({ rutaReal, stat, docId, root, rutaLogica, expediente }) {
   return {
     docId,
     raiz: root?.name ?? null,
     rutaRelativa: rutaLogica,
+    rutaReal,
     // Expediente del documento: es el campo por el que se AÍSLA la búsqueda. Se deriva de la
     // carpeta del caso al indexar, se guarda en cada fragmento y se filtra de forma exacta en
     // el índice vectorial (antes de puntuar), no a posteriori en memoria.
@@ -488,17 +491,19 @@ function entradaBase({ abs, stat, docId, root, rutaLogica, expediente }) {
 function mismoFichero(abs, stat) {
   try {
     const ahora = fs.statSync(abs);
-    return ahora.size === stat.size && ahora.mtimeMs === stat.mtimeMs;
+    return fs.realpathSync.native(abs) === abs &&
+      ahora.dev === stat.dev && ahora.ino === stat.ino && ahora.ctimeMs === stat.ctimeMs &&
+      ahora.size === stat.size && ahora.mtimeMs === stat.mtimeMs;
   } catch {
     return false;
   }
 }
 
-async function reutilizar({ abs, stat, huella, docId, root, rutaLogica, expediente }) {
+async function reutilizar({ abs, rutaReal, stat, huella, docId, root, rutaLogica, expediente }) {
   const origen = origenConHuella(huella, abs);
   if (!origen) return null;
   const e = origen.entrada;
-  const base = { ...entradaBase({ abs, stat, docId, root, rutaLogica, expediente }), numPages: e.numPages ?? null, huella };
+  const base = { ...entradaBase({ rutaReal, stat, docId, root, rutaLogica, expediente }), numPages: e.numPages ?? null, huella };
   if (!(e.numChunks > 0)) {
     // El mismo fichero, sin cambios de contenido (solo la fecha): ni texto antes ni ahora.
     if (!escritor.confirmar()) return { ruta: rutaLogica, estado: 'omitido', motivo: 'solo_lectura' };
@@ -514,19 +519,22 @@ async function reutilizar({ abs, stat, huella, docId, root, rutaLogica, expedien
     rutaRelativa: rutaLogica,
     raiz: root?.name ?? null,
     expediente,
+    rutaReal,
+    huella,
     fechaModificacion: stat.mtime.toISOString(),
   });
   if (n === null) return null;
-  if (!mismoFichero(abs, stat)) delete base.huella;
+  if (!mismoFichero(rutaReal, stat)) delete base.huella;
   state.ficherosSinOcr.delete(rutaLogica);
   registry.set(abs, { ...base, numChunks: n, sinOcr: false });
   return { ruta: rutaLogica, estado: 'indexado', chunks: n, reutilizado: true };
 }
 
-async function indexarContenido({ abs, stat, huella, docId, root, rutaLogica, expediente, marca }) {
+async function indexarContenido({ abs, rutaReal, stat, huella, docId, root, rutaLogica, expediente, marca }) {
   const leer = () =>
     extractFile(abs, {
       maxPages: config.maxPagesPerFile,
+      rutaReal,
     });
   const { pages, sinOcr, numPages } = marca
     ? await leerEnSerie(async () => {
@@ -539,10 +547,13 @@ async function indexarContenido({ abs, stat, huella, docId, root, rutaLogica, ex
       })
     : await leer();
 
-  const baseEntry = { ...entradaBase({ abs, stat, docId, root, rutaLogica, expediente }), numPages };
+  if (!mismoFichero(rutaReal, stat)) {
+    return { ruta: rutaLogica, estado: 'omitido', motivo: 'fichero_cambiado' };
+  }
+  const baseEntry = { ...entradaBase({ rutaReal, stat, docId, root, rutaLogica, expediente }), numPages };
 
   // La huella solo se guarda si el fichero no ha cambiado mientras se leía.
-  const conHuella = () => (huella && mismoFichero(abs, stat) ? { huella } : {});
+  const conHuella = () => (huella && mismoFichero(rutaReal, stat) ? { huella } : {});
 
   if (sinOcr) {
     if (!escritor.confirmar()) return { ruta: rutaLogica, estado: 'omitido', motivo: 'solo_lectura' };
@@ -587,6 +598,8 @@ async function indexarContenido({ abs, stat, huella, docId, root, rutaLogica, ex
       rutaRelativa: rutaLogica,
       raiz: root?.name ?? null,
       expediente,
+      rutaReal,
+      huella,
       pagina: c.page,
       fechaModificacion,
     },
@@ -664,8 +677,9 @@ async function planificar(files, force = false) {
   for (const abs of files) {
     let stat = null;
     try {
-      const st = fs.statSync(abs);
-      const pendiente = force || registry.isStale(abs, st);
+      const rutaReal = fs.realpathSync.native(abs);
+      const st = fs.statSync(rutaReal);
+      const pendiente = force || registry.isStale(abs, st, rutaReal);
       stat = { size: st.size, mtimeMs: st.mtimeMs, pendiente };
       if (pendiente) {
         bytesPendientes += st.size;

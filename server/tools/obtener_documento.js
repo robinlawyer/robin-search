@@ -27,6 +27,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       doc_id: {
         type: 'string',
         description: 'Identificador del documento (de listar_documentos_indexados o buscar_documentos).',
@@ -65,7 +66,7 @@ export async function handler(args) {
   const docId = args?.doc_id;
   if (!docId) return fail('Se requiere "doc_id".');
 
-  const gate = expedientes.exigirExpediente(args?.expediente ?? null);
+  const gate = expedientes.exigirExpediente(args?.expediente ?? null, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 

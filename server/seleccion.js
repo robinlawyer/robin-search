@@ -44,13 +44,13 @@ export async function fijarSeleccion(ids, { anadir = false, base } = {}) {
     documentos_indexados: ficha.documentos,
     fragmentos_indexados: ficha.fragmentos,
     ficheros_sin_ocr: ficha.sin_ocr,
-    pasa_en_cada_llamada: { expediente: activo },
+    pasa_en_cada_llamada: expedientes.identificarSeleccion(activo),
     aviso_conversaciones: expedientes.AVISO_CONVERSACIONES,
   };
   const otros = expedientes.otrosFijadosRecientes();
   if (otros.length) {
     if (!expedientes.esSeleccionDeSubcarpetas(seleccion)) respuesta.otros_expedientes_recientes = otros.slice(0, 5);
-    respuesta.aviso_varias_conversaciones = `Las llamadas de esta conversación van con "expediente": ${JSON.stringify(activo)}.`;
+    respuesta.aviso_varias_conversaciones = 'Usa los valores de "pasa_en_cada_llamada" en esta conversación.';
   }
   if (seleccion.length > 1) {
     respuesta.por_expediente = seleccion.map((id) => ({ expediente: id, ...expedientes.contadoresAmbito(id) }));

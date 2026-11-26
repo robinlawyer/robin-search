@@ -2,6 +2,7 @@
 // hechos, fundamentos…) y a qué otras secciones remite cada una. Se calcula al vuelo, en local y
 // sin modelo (server/estructura/). Solo lee → readOnlyHint: true.
 
+import { SELECCION_ID } from '../expedientes.js';
 import { ok, fail } from './util.js';
 import { ensureAuthorized, authPromptResult } from '../auth/oauth.js';
 import { documentoDelExpediente } from '../estructura/acceso.js';
@@ -29,6 +30,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: SELECCION_ID,
       doc_id: {
         type: 'string',
         description: 'Identificador del documento (de buscar_documentos o listar_documentos_indexados).',

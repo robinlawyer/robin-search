@@ -96,6 +96,33 @@ async function main(){
   check('un descendiente explícito de la carpeta elegida está permitido',
     !descendiente.isError && descendiente.data.expediente===`${prueba}/anexos`);
 
+  const chatA = r.data.pasa_en_cada_llamada;
+  const aperturaB = await call('establecer_expediente_activo',{expediente:'Pérez - Divorcio'});
+  const chatB = aperturaB.data.pasa_en_cada_llamada;
+  check('cada conversación recibe un identificador distinto',
+    Boolean(chatA?.seleccion_id && chatB?.seleccion_id && chatA.seleccion_id!==chatB.seleccion_id));
+  const lecturaA = await call('listar_documentos_indexados',chatA);
+  check('A conserva la subcarpeta tras el cambio de activo de B',
+    !lecturaA.isError && lecturaA.data.expediente===prueba && lecturaA.data.total===1);
+  const estadoA = await call('estado_servidor',chatA);
+  check('el estado de A también usa su selección con B activo',
+    estadoA.data.expediente_activo===prueba && estadoA.data.documentos_indexados===1);
+  const legado = await call('listar_documentos_indexados',{expediente:'Pérez - Herencia'});
+  check('sin identificador y con expedientes completos se admite el expediente explícito de siempre',
+    !legado.isError && legado.data.expediente===E('Pérez - Herencia'));
+  const intentoA = await call('buscar_documentos',{...chatA,expediente:padre,query:'despido'});
+  check('con B activo, A sigue sin poder ampliar su subcarpeta al padre', intentoA.isError &&
+    /No está en las carpetas seleccionadas/.test(intentoA.raw));
+  const identificadorFalso = await call('listar_documentos_indexados',{...chatA,seleccion_id:'desconocido'});
+  check('un identificador desconocido no usa el activo global',
+    identificadorFalso.isError && /Identificador de selección desconocido/.test(identificadorFalso.raw));
+  await call('establecer_expediente_activo',{expediente:prueba});
+  const lecturaB = await call('listar_documentos_indexados',chatB);
+  check('B conserva el expediente completo cuando A vuelve a fijar una subcarpeta',
+    !lecturaB.isError && lecturaB.data.expediente===chatB?.expediente && lecturaB.data.total===2);
+  const intentoB = await call('listar_documentos_indexados',{...chatB,expediente:prueba});
+  check('el identificador de B tampoco permite consultar las carpetas de A', intentoB.isError);
+
   // --- 3. Rechazos: la carpeta madre, algo de fuera, una carpeta sin indexar ---
   const antes=(await call('estado_servidor')).data.expediente_activo;
   elige({rutas:[MADRE]});

@@ -33,6 +33,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       path: {
         type: 'string',
         description:
@@ -40,7 +41,7 @@ export const definition = {
           'configuradas. Por defecto, todas las carpetas configuradas.',
       },
       expediente: {
-        type: 'string',
+        anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' }, minItems: 1 }],
         description:
           'Opcional: indexar solo un expediente (carpeta del caso), por su nombre. Alternativa ' +
           'cómoda a "path" cuando solo se ha actualizado un asunto.',
@@ -102,23 +103,20 @@ export async function handler(args) {
   let folders;
 
   const seleccion = expedientes.getActivos();
-  if (expedientes.esSeleccionDeSubcarpetas(seleccion)) {
-    const elegida = args?.path && expedientes.expedienteDeCarpeta(args.path);
-    const puerta = args?.expediente ? expedientes.exigirExpediente(args.expediente) : null;
-    if (puerta && !puerta.ok) return fail(puerta.error, puerta.extra);
-    if (args?.path && (!elegida?.ok || !expedientes.enAmbito(elegida.expediente, seleccion))) {
+  const identificada = args?.seleccion_id !== undefined;
+  const acotada = expedientes.esSeleccionDeSubcarpetas(seleccion);
+  if (identificada || args?.expediente || acotada) {
+    const rutaPedida = (identificada || acotada) && args?.path;
+    const elegida = rutaPedida && expedientes.expedienteDeCarpeta(rutaPedida);
+    if (rutaPedida && !elegida?.ok) return fail(expedientes.FUERA_DE_SELECCION);
+    const pedido = args?.expediente ?? (identificada ? null : seleccion);
+    const puerta = expedientes.exigirExpediente(pedido, args?.seleccion_id);
+    if (!puerta.ok) return fail(puerta.error, puerta.extra);
+    if (elegida && !expedientes.enAmbito(elegida.expediente, puerta.expediente)) {
       return fail(expedientes.FUERA_DE_SELECCION);
     }
-    folders = (puerta?.expedientes ?? (elegida ? [elegida.expediente] : seleccion))
-      .map(expedientes.rutaAbsoluta).filter(Boolean);
+    folders = (elegida && (identificada || !args?.expediente) ? [elegida.expediente] : puerta.expedientes).map(expedientes.rutaAbsoluta).filter(Boolean);
     if (!folders.length) return fail('No se localizan en disco las carpetas seleccionadas.');
-  } else if (args?.expediente) {
-    const r = expedientes.resolverVarios([args.expediente]);
-    if (!r.ok) return fail(r.error, r.extra);
-    const [expediente] = r.expedientes;
-    const ruta = expedientes.rutaAbsoluta(expediente);
-    if (!ruta) return fail(`No se localiza en disco el expediente "${expediente}".`);
-    folders = [ruta];
   } else if (args?.path) {
     // Solo se indexa DENTRO de las carpetas que el abogado configuró. Aceptar una ruta
     // arbitraria dejaría entrar en el índice documentos de fuera del ámbito consentido (y sin

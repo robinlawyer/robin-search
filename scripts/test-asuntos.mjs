@@ -94,6 +94,10 @@ async function main(){
   check('la apertura queda como primera decisión',r.data.asunto.decisiones.length===1&&r.data.asunto.decisiones[0].fase===0);
   check('trae el siguiente paso del director',/objetivo/i.test(r.data.siguiente_paso||''));
 
+  const contextoAsunto = r.data.pasa_en_cada_llamada;
+  check('la ficha entrega el identificador generado al abrir sus carpetas',
+    Boolean(contextoAsunto?.seleccion_id) && contextoAsunto.seleccion_id===r.data.seleccion.pasa_en_cada_llamada.seleccion_id);
+
   // Búsqueda: cubre las dos carpetas del asunto y nunca la del otro cliente.
   const b=await s.call('buscar_documentos',{query:'contrato de obra y anexo del asunto',n_resultados:10});
   const txt=JSON.stringify(b.data);
@@ -106,7 +110,7 @@ async function main(){
     !estadoAcotado.data.expedientes_detectados.includes('Expedientes/Asuntos del despacho'));
   const listado = await s.call('listar_documentos_indexados');
   check('el inventario solo devuelve las cuatro piezas de las dos subcarpetas', listado.data.total===4 && !listado.raw.includes('Otro - Cliente'));
-  const explicito = await s.call('buscar_documentos',{query:'despido',expediente:F('Otro - Cliente')});
+  const explicito = await s.call('buscar_documentos',{...contextoAsunto,query:'despido',expediente:F('Otro - Cliente')});
   check('un expediente explícito sin selección reciente queda fuera del asunto', explicito.isError && !explicito.raw.includes('SECRETO-OTRO'));
   const catalogo = await s.call('estado_servidor',{listar_expedientes:true});
   check('ni el catálogo expreso sale del asunto',catalogo.data.expedientes_detectados.length===2 && !catalogo.raw.includes('Otro - Cliente'));
@@ -277,6 +281,10 @@ async function main(){
   // Un segundo asunto: solo uno activo.
   r=await s.call('ficha_asunto',{accion:'crear',nombre:'Otro — despido',carpetas_expediente:F('Otro - Cliente'),orden:'laboral'});
   const id2=r.data.asunto?.asunto_id;
+  const puertaAntesDelCierre = puertaVista(r.data.asunto);
+  const resolverCierre = {
+    accion:'resolver_puerta', asunto_id:id2, fase_siguiente:2, decision:'Avanzar con el objetivo acordado',
+  };
   r=await s.call('ficha_asunto',{accion:'listar'});
   check('solo un asunto activo a la vez',r.data.asuntos.filter(a=>a.activo).length===1&&r.data.activo===id2);
   const b2r=await s.call('buscar_documentos',{query:'contrato de obra',n_resultados:10});const b2=JSON.stringify(b2r.data);
@@ -291,6 +299,31 @@ async function main(){
   check('y deja la sesión sin expediente activo',b3.isError&&/expediente/i.test(b3.raw));
   r=await s.call('ficha_asunto',{accion:'listar'});
   check('el cerrado no sale en la lista por defecto',!r.data.asuntos.some(a=>a.asunto_id===id2));
+
+  const fichaCerrada = (await s.call('ficha_asunto',{accion:'leer',asunto_id:id2})).data.asunto;
+  const puertaCerrada = puertaVista(fichaCerrada);
+  check('cerrar renueva el identificador de la puerta', puertaCerrada.puerta_id!==puertaAntesDelCierre.puerta_id);
+  for (const puerta of [puertaAntesDelCierre, puertaCerrada]) {
+    const intento = await s.call('ficha_asunto',{...resolverCierre,...puerta});
+    check('resolver_puerta rechaza el asunto cerrado aunque se indique su puerta actual',
+      intento.isError && /está cerrado/.test(intento.raw));
+  }
+  const fichaTrasIntentos = (await s.call('ficha_asunto',{accion:'leer',asunto_id:id2})).data.asunto;
+  check('los intentos tras cerrar no cambian la fase ni registran decisiones',
+    fichaTrasIntentos.fase_director.numero===fichaCerrada.fase_director.numero &&
+    fichaTrasIntentos.decisiones.length===fichaCerrada.decisiones.length);
+  const reabierto = await s.call('ficha_asunto',{accion:'reabrir',asunto_id:id2,decision:'Reabrir para completar la revisión'});
+  const puertaReabierta = puertaVista(reabierto.data.asunto);
+  check('reabrir vuelve a renovar el identificador de la puerta',
+    !reabierto.isError && puertaReabierta.puerta_id!==puertaCerrada.puerta_id);
+  for (const puerta of [puertaAntesDelCierre, puertaCerrada]) {
+    const intento = await s.call('ficha_asunto',{...resolverCierre,...puerta});
+    check('reabrir no vuelve válida una puerta anterior', intento.isError && /ha cambiado/.test(intento.raw));
+  }
+  const avanceReabierto = await s.call('ficha_asunto',{...resolverCierre,...puertaReabierta});
+  check('la puerta emitida tras reabrir permite avanzar', !avanceReabierto.isError &&
+    avanceReabierto.data.asunto.fase_director.numero===2);
+  await s.call('ficha_asunto',{accion:'cerrar',asunto_id:id2,decision:'Revisión terminada'});
 
   // Reiniciar Claude: no queda nada activo, pero la ficha sigue.
   await terminar(s.c);

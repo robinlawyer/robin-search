@@ -18,6 +18,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       doc_id: { type: 'string', description: 'Identificador del documento.' },
       chunk_id: { type: 'integer', description: 'Identificador del fragmento dentro del documento.' },
       expediente: {
@@ -48,7 +49,7 @@ export async function handler(args) {
   if (!docId || chunkId === undefined || chunkId === null) {
     return fail('Se requieren "doc_id" y "chunk_id".');
   }
-  const gate = expedientes.exigirExpediente(args?.expediente ?? null);
+  const gate = expedientes.exigirExpediente(args?.expediente ?? null, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 

@@ -2,6 +2,7 @@
 // tercero…), con sus saltos de línea y sus páginas, y a qué otras secciones remite. Complementa a
 // indice_documento. Solo lee → readOnlyHint: true.
 
+import { SELECCION_ID } from '../expedientes.js';
 import { ok, fail } from './util.js';
 import { ensureAuthorized, authPromptResult } from '../auth/oauth.js';
 import { documentoDelExpediente } from '../estructura/acceso.js';
@@ -27,6 +28,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: SELECCION_ID,
       doc_id: {
         type: 'string',
         description: 'Identificador del documento (de buscar_documentos o listar_documentos_indexados).',

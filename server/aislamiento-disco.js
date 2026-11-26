@@ -17,13 +17,18 @@ function mismoExpediente(hit, abs, raizReal, destino, carpeta) {
 }
 
 export function dentroDelExpedienteEnDisco(abs, { carpeta = false, alError } = {}) {
+  return Boolean(destinoDelExpedienteEnDisco(abs, { carpeta, alError }));
+}
+
+export function destinoDelExpedienteEnDisco(abs, { carpeta = false, alError } = {}) {
   const hit = rutas.raizDe(config.roots, abs);
-  if (!hit) return false;
+  if (!hit) return null;
   try {
-    return mismoExpediente(hit, abs, fs.realpathSync.native(hit.raiz.path), fs.realpathSync.native(abs), carpeta);
+    const destino = fs.realpathSync.native(abs);
+    return mismoExpediente(hit, abs, fs.realpathSync.native(hit.raiz.path), destino, carpeta) ? destino : null;
   } catch (err) {
     alError?.(err);
-    return false;
+    return null;
   }
 }
 
@@ -32,12 +37,12 @@ export async function resolverCarpetasEnDisco(carpetas) {
   return reales.filter(Boolean);
 }
 
-export async function archivoDelExpedienteEnDisco(abs, carpetasReales = null) {
+export async function archivoDelExpedienteEnDisco(abs, carpetasReales, rutaRealIndexada) {
   const hit = rutas.raizDe(config.roots, abs);
   if (!hit) return false;
   try {
     const [raizReal, destino] = await Promise.all([realpath(hit.raiz.path), realpath(abs)]);
-    if (!mismoExpediente(hit, abs, raizReal, destino, false)) return false;
+    if (destino !== rutaRealIndexada || !mismoExpediente(hit, abs, raizReal, destino, false)) return false;
     if (carpetasReales && !(await carpetasReales).some((carpeta) => {
       const prefijo = carpeta.endsWith(path.sep) ? carpeta : carpeta + path.sep;
       return destino.startsWith(prefijo);

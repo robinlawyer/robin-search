@@ -210,14 +210,18 @@ const dirB=path.join(OTRO,'prueba');
 fs.mkdirSync(dirA);
 fs.mkdirSync(dirB);
 await s.call('establecer_expediente_activo',{expediente:P});
+const contextos=[];
 for (const expediente of [ambitoA,ambitoB]) {
-  await s.call('establecer_expediente_activo',{expediente});
-  await s.call('buscar_documentos',{expediente,query:'documentación'});
+  const apertura=await s.call('establecer_expediente_activo',{expediente});
+  const contexto=apertura.data.pasa_en_cada_llamada;
+  contextos.push(contexto);
+  await s.call('buscar_documentos',{...contexto,query:'documentación'});
 }
+const [contextoA,contextoB]=contextos;
 fs.writeFileSync(path.join(dirA,'nuevo-vega.txt'),'Informe de compraventa y entrega.');
 fs.writeFileSync(path.join(dirB,'nuevo-ruiz.txt'),'Informe de despido y conciliación.');
-for (const expediente of [ambitoA,ambitoB]) {
-  await s.call('indexar_carpeta',{expediente});
+for (const contexto of contextos) {
+  await s.call('indexar_carpeta',contexto);
 }
 // Con una subcarpeta activa, estado_servidor solo muestra sus contadores.
 for (let i=0;i<120;i++) {
@@ -226,8 +230,8 @@ for (let i=0;i<120;i++) {
   await espera(250);
 }
 const [avisoA,avisoB]=await Promise.all([
-  s.call('buscar_documentos',{expediente:ambitoA,query:'informe'}),
-  s.call('buscar_documentos',{expediente:ambitoB,query:'informe'}),
+  s.call('buscar_documentos',{...contextoA,query:'informe'}),
+  s.call('buscar_documentos',{...contextoB,query:'informe'}),
 ]);
 check('dos búsquedas solapadas reciben solo el aviso de cambios de su propia selección',
   !avisoA.isError && !avisoB.isError &&

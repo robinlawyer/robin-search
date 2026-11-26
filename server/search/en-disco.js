@@ -8,7 +8,7 @@
 // devuelven contenido lo comprueban en el disco al servirlo, DESPUÉS de leer el índice (si se
 // borra mientras se lee, tampoco sale).
 //
-// Se comprueba también el destino real del fichero, incluidas las entradas antiguas del índice.
+// El destino real tiene que coincidir con el de la versión indexada que se está consultando.
 
 import { archivoDelExpedienteEnDisco, resolverCarpetasEnDisco } from '../aislamiento-disco.js';
 import { logicalPath, expedienteForLogicalPath } from '../config.js';
@@ -16,8 +16,8 @@ import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
 
 export const AVISO_RETIRADO =
-  'Ese documento ya no está en la carpeta del expediente (se ha borrado o movido fuera de ella): ' +
-  'no se sirve, aunque el índice todavía no lo haya retirado.';
+  'No se puede verificar el origen del documento indexado. Puede haberse borrado, movido ' +
+  'o cambiado el destino de un enlace. Si sigue en el expediente, vuelve a indexarlo.';
 
 const EN_PARALELO = 32;
 
@@ -53,10 +53,14 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   if (!docId) return false;
   const abs = rutaEnDisco(docId, meta);
   if (!abs) return Boolean(carpetasReales || meta?.rutaRelativa || meta?.ruta_relativa);
-  const logica = meta?.rutaRelativa ?? meta?.ruta_relativa ?? registry.porDocId(docId)?.rutaRelativa;
+  // Si se han leído fragmentos, su origen pertenece a esa versión y nunca se toma del
+  // registro: este podría corresponder a un reindexado que acaba de terminar.
+  const version = meta ?? registry.porDocId(docId);
+  const logica = version?.rutaRelativa ?? version?.ruta_relativa;
   if (logica && expedienteForLogicalPath(logica).normalize('NFC') !==
       expedienteForLogicalPath(logicalPath(abs)).normalize('NFC')) return true;
-  return !(await archivoDelExpedienteEnDisco(abs, carpetasReales));
+  if (!version?.rutaReal) return true; // Un índice antiguo requiere reindexar para acreditar el origen.
+  return !(await archivoDelExpedienteEnDisco(abs, carpetasReales, version.rutaReal));
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como

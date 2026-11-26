@@ -50,6 +50,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       cuenta: PROPIEDAD_CUENTA,
       uid: { type: 'integer', description: 'uid del correo, tal y como lo devolvió buscar_correos.' },
       bandeja: { type: 'string', description: 'Carpeta donde está: "entrada" (por defecto), "enviados", "borradores" o el nombre exacto.' },
@@ -145,7 +146,7 @@ export async function handler(args) {
   // El expediente destino, con la misma política de aislamiento que la búsqueda: si no hay
   // activo y no se indica ninguno, se PIDE. Adivinar dónde va la correspondencia de un cliente
   // es exactamente el error que no puede ocurrir.
-  const puerta = expedientes.exigirExpedienteUnico(args?.expediente || null);
+  const puerta = expedientes.exigirExpedienteUnico(args?.expediente || null, args?.seleccion_id);
   if (!puerta.ok) {
     return fail(
       puerta.error,

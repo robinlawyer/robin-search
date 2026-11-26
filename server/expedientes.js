@@ -7,6 +7,7 @@
 // secreto profesional (art. 21 EGAE / art. 542.3 LOPJ).
 
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import {
@@ -249,14 +250,23 @@ export function setActivo(expediente) {
   return guardarAmbitoDeLlamada(activo);
 }
 
-// Se dice en la respuesta de las herramientas que fijan la selección. Claude Desktop arranca UN
-// solo RobinSearch para todas sus conversaciones, así que la selección es común a todas: si el
-// abogado abre el caso García en otra conversación y vuelve a esta, sin el parámetro explícito
-// buscaría en García sin que nadie lo notase.
+// Cada apertura conserva sus carpetas aunque otra conversación cambie el activo.
+const selecciones = new Map();
+
+export function identificarSeleccion(expediente) {
+  const seleccion_id = randomUUID();
+  selecciones.set(seleccion_id, normalizarSeleccion(expediente));
+  return { expediente, seleccion_id };
+}
+
+export const SELECCION_ID = {
+  type: 'string',
+  description: 'Identificador de la selección de esta conversación, devuelto en pasa_en_cada_llamada.',
+};
+
 export const AVISO_CONVERSACIONES =
-  'El expediente activo es COMÚN a todas las conversaciones abiertas en Claude: si en otra se ' +
-  'elige otro, cambia también aquí. En el resto de esta conversación pasa SIEMPRE el parámetro ' +
-  '"expediente" con este mismo valor en cada llamada a RobinSearch, y no confíes en el activo.';
+  'En el resto de esta conversación pasa SIEMPRE los valores de "pasa_en_cada_llamada" ' +
+  'a las herramientas que consultan el expediente. El activo es común a todas las conversaciones.';
 
 function candidatosParecidos(pedido, conocidos) {
   const nombre = (id) => slug(id.split('/').at(-1));
@@ -278,11 +288,11 @@ function candidatosParecidos(pedido, conocidos) {
 
 export const FUERA_DE_SELECCION = 'No está en las carpetas seleccionadas.';
 
-function resolverUno(pedido) {
+function resolverUno(pedido, seleccion) {
   const r = resolver(pedido);
   if (r.ok) return { ok: true, expediente: r.expediente };
   const activos = getActivos();
-  if (esSeleccionDeSubcarpetas(activos)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
+  if (seleccion || esSeleccionDeSubcarpetas(activos)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
   const visibles = (ids) => activos.length ? ids.filter((id) => enAmbito(id, activos)) : ids;
   if (r.motivo === 'raiz') {
     return { ok: false, error: 'Elige una carpeta de expediente o una de sus subcarpetas.', extra: { motivo: 'raiz' } };
@@ -304,11 +314,12 @@ function resolverUno(pedido) {
 
 // Resuelve una lista entera: si UNO solo falla, falla todo (buscar en «los que sí» sin decirlo
 // dejaría fuera un caso que el abogado cree estar consultando).
-export function resolverVarios(pedidos) {
+export function resolverVarios(pedidos, seleccion = null) {
   const out = [];
   for (const p of normalizarSeleccion(pedidos)) {
-    const r = resolverUno(p);
+    const r = resolverUno(p, seleccion);
     if (!r.ok) return r;
+    if (seleccion && !enAmbito(r.expediente, seleccion)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
     if (!out.includes(r.expediente)) out.push(r.expediente);
   }
   if (out.length === 0) return { ok: false, error: 'No se ha indicado ningún expediente.', extra: {} };
@@ -326,25 +337,19 @@ export function otrosFijadosRecientes(ahora = Date.now()) {
 // con un error EXPLÍCITO. Nunca devuelve "todos los expedientes": si no se sabe cuál es, no
 // se busca. `expediente` es un texto si la selección es de uno y una lista si es de varios;
 // enAmbito/ambito/contadoresAmbito aceptan las dos formas.
-export function exigirExpediente(explicito) {
+export function exigirExpediente(explicito, seleccionId) {
   const pedidos = normalizarSeleccion(explicito ?? []);
-
-  const activos = getActivos();
-  if (pedidos.length) {
-    const r = resolverVarios(pedidos);
-    if (!r.ok) return r;
-    if (esSeleccionDeSubcarpetas(activos) && !r.expedientes.every((id) => enAmbito(id, activos))) {
-      // El protocolo no identifica el chat. Solo una selección reciente disjunta puede
-      // corresponder a otra conversación sin ampliar la selección activa.
-      const independiente = otrosFijadosRecientes().some((otra) => {
-        const carpetas = normalizarSeleccion(otra);
-        return carpetas.every((c) => !activos.some((a) => enAmbito(c, a) || enAmbito(a, c))) &&
-          r.expedientes.every((id) => enAmbito(id, carpetas));
-      });
-      if (!independiente) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
+  if (seleccionId !== undefined) {
+    const seleccion = selecciones.get(seleccionId);
+    if (!seleccion) {
+      return { ok: false, error: 'Identificador de selección desconocido. Vuelve a abrir el expediente.', extra: {} };
     }
-    return { ok: true, expediente: guardarAmbitoDeLlamada(formaPublica(r.expedientes)), expedientes: r.expedientes };
+    return resolverAmbito(pedidos.length ? pedidos : seleccion, seleccion);
   }
+  // Compatibilidad con clientes que aún no envían el identificador.
+  const activos = getActivos();
+  const acotada = esSeleccionDeSubcarpetas(activos);
+  if (pedidos.length) return resolverAmbito(pedidos, acotada ? activos : null);
 
   const activo = getActivo();
   const otros = activo ? otrosFijadosRecientes() : [];
@@ -352,7 +357,7 @@ export function exigirExpediente(explicito) {
     return {
       ok: false,
       error: 'Se han fijado varios expedientes recientemente en este Claude, indica el de esta conversación en "expediente".',
-      extra: esSeleccionDeSubcarpetas(activos) ? {} : { expediente_activo: activo, expedientes_recientes: [activo, ...otros].slice(0, 5) },
+      extra: acotada ? {} : { expediente_activo: activo, expedientes_recientes: [activo, ...otros].slice(0, 5) },
     };
   }
   if (activos.length) {
@@ -366,11 +371,17 @@ export function exigirExpediente(explicito) {
   return { ok: false, error: 'No hay expediente activo, usa elegir_expediente o indica "expediente".', extra: {} };
 }
 
+function resolverAmbito(pedidos, seleccion) {
+  const r = resolverVarios(pedidos, seleccion);
+  if (!r.ok) return r;
+  return { ok: true, expediente: guardarAmbitoDeLlamada(formaPublica(r.expedientes)), expedientes: r.expedientes };
+}
+
 // La misma puerta para lo que actúa sobre UN expediente concreto: escribir (anotar, archivar un
 // correo) o llevar su cuenta (barrido, cambios). Con varios seleccionados no se elige uno «a
 // ojo»: se pide cuál, que es el mismo criterio que con un nombre ambiguo.
-export function exigirExpedienteUnico(explicito) {
-  const g = exigirExpediente(explicito);
+export function exigirExpedienteUnico(explicito, seleccionId) {
+  const g = exigirExpediente(explicito, seleccionId);
   if (!g.ok) return g;
   if (g.expedientes.length === 1) return { ok: true, expediente: g.expedientes[0], expedientes: g.expedientes };
   return {

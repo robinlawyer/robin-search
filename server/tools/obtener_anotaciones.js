@@ -30,6 +30,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       expediente: { type: 'string', description: 'Expediente. Si se omite, el activo de la sesión.' },
       agrupar_por: {
         type: 'string',
@@ -84,7 +85,7 @@ export async function handler(args) {
   const auth = await ensureAuthorized();
   if (!auth.ok) return authPromptResult(auth.loginUrl, auth);
 
-  const gate = expedientes.exigirExpedienteUnico(args?.expediente ?? null);
+  const gate = expedientes.exigirExpedienteUnico(args?.expediente ?? null, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 

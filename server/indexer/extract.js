@@ -540,9 +540,8 @@ function rtfToTextFallback(rtf) {
 // ─────────────────────────────────────────────────────────────────────────────
 // ODT / ODP / PPTX  (ZIP + XML, como DOCX pero sin mammoth)
 // ─────────────────────────────────────────────────────────────────────────────
-export async function extractOfficeXml(filePath) {
+export async function extractOfficeXml(filePath, ext = path.extname(filePath).toLowerCase()) {
   const AdmZip = (await import('adm-zip')).default;
-  const ext = path.extname(filePath).toLowerCase();
   const wantedXml = (name) => {
     if (ext === '.pptx') {
       return /^ppt\/slides\/slide\d+\.xml$/i.test(name) || /^ppt\/notesSlides\/notesSlide\d+\.xml$/i.test(name);
@@ -645,10 +644,10 @@ export async function extractSpreadsheet(filePath) {
 // ─────────────────────────────────────────────────────────────────────────────
 // CSV / TSV  (papaparse — tolerante a volcados bancarios grandes)
 // ─────────────────────────────────────────────────────────────────────────────
-export async function extractCsv(filePath) {
+export async function extractCsv(filePath, ext = path.extname(filePath).toLowerCase()) {
   const Papa = (await import('papaparse')).default ?? (await import('papaparse'));
   const raw = leerTexto(filePath);
-  const delimiter = path.extname(filePath).toLowerCase() === '.tsv' ? '\t' : '';
+  const delimiter = ext === '.tsv' ? '\t' : '';
   const parsed = Papa.parse(raw, { skipEmptyLines: true, delimiter });
   const rows = Array.isArray(parsed.data) ? parsed.data : [];
   if (rows.length === 0) return pagesFromText(raw);
@@ -823,8 +822,7 @@ function admitirMiembro(m, cuenta, depth = 0) {
   return 'ok';
 }
 
-export async function extractArchive(filePath, opts) {
-  const ext = extensionDe(filePath);
+export async function extractArchive(filePath, opts, ext = extensionDe(filePath)) {
   const depth = opts?.depth ?? 0;
   // Un contenedor DENTRO de otro contenedor no se abre: evita las bombas zip anidadas. Sí se abre
   // el que viene adjunto a un correo (profundidad 1), que es como llega el expediente de LexNet.
@@ -1278,23 +1276,23 @@ async function extractByExtension(filePath, extNombre, opts) {
   if (EXT_TEXT.has(ext)) return extractText(filePath);
   if (EXT_HTML.has(ext)) return extractHtml(filePath);
   if (ext === '.rtf') return extractRtf(filePath);
-  if (EXT_OFFICE_XML.has(ext)) return extractOfficeXml(filePath);
+  if (EXT_OFFICE_XML.has(ext)) return extractOfficeXml(filePath, ext);
   if (EXT_SPREADSHEET.has(ext)) return extractSpreadsheet(filePath);
-  if (EXT_CSV.has(ext)) return extractCsv(filePath);
+  if (EXT_CSV.has(ext)) return extractCsv(filePath, ext);
   if (ext === '.eml') return extractEml(filePath, opts);
   if (ext === '.msg') return extractMsg(filePath, opts);
   if (EXT_IMAGE.has(ext)) {
     if (opts?.sinOcrNuevo) return { pages: [], sinOcr: false, numPages: 1, viaOcr: false, escaneado: true };
     return extractImage(filePath);
   }
-  if (EXT_ARCHIVE.has(ext)) return extractArchive(filePath, opts);
+  if (EXT_ARCHIVE.has(ext)) return extractArchive(filePath, opts, ext);
   throw new Error(`Formato no soportado: ${ext}`);
 }
 
 // Dispatcher público por extensión. `opts` incluye maxPages y depth (recursión de contenedores).
 // `conSaltos` y `sinOcrNuevo`: ver extractPdf. Solo los usa el índice del documento (estructura/);
 // el indexado llama sin ellos y lee exactamente como siempre.
-export async function extractFile(filePath, { maxPages, conSaltos = false, sinOcrNuevo = false } = {}) {
+export async function extractFile(filePath, { maxPages, conSaltos = false, sinOcrNuevo = false, rutaReal = filePath } = {}) {
   // extensionDe y no extname a secas: «demanda.pdf » (espacio final) es un PDF.
   const ext = extensionDe(filePath);
   // Solo pruebas (supervisor, 1.13.0): un motor WASM que revienta EN MITAD de la lectura de ese
@@ -1306,7 +1304,7 @@ export async function extractFile(filePath, { maxPages, conSaltos = false, sinOc
       });
     });
   }
-  return extractByExtension(filePath, ext, { maxPages, depth: 0, conSaltos, sinOcrNuevo });
+  return extractByExtension(rutaReal, ext, { maxPages, depth: 0, conSaltos, sinOcrNuevo });
 }
 
 export default {

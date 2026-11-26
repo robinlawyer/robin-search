@@ -11,7 +11,7 @@ export async function documentoDelExpediente(args) {
   const docId = args?.doc_id;
   if (!docId) return { ok: false, error: 'Se requiere "doc_id".' };
 
-  const gate = expedientes.exigirExpediente(args?.expediente ?? null);
+  const gate = expedientes.exigirExpediente(args?.expediente ?? null, args?.seleccion_id);
   if (!gate.ok) return { ok: false, error: gate.error, extra: gate.extra };
   const expediente = gate.expediente;
 

@@ -88,7 +88,7 @@ function rutaAbsoluta(docId) {
 function mismoFichero(abs, entry) {
   try {
     const st = fs.statSync(abs);
-    return st.size === entry.size && st.mtimeMs === entry.mtimeMs;
+    return fs.realpathSync.native(abs) === abs && st.size === entry.size && st.mtimeMs === entry.mtimeMs;
   } catch {
     return false;
   }
@@ -122,6 +122,8 @@ export function estructuraEnCache(docId) {
 
 // Una sola lectura por documento aunque la pidan a la vez varias llamadas.
 export function estructuraDe(docId, opciones = {}) {
+  // Los lectores directos ya han autorizado una versión concreta de los fragmentos.
+  if (opciones.chunks) return calcular(docId, opciones);
   const enMarcha = _enCurso.get(docId);
   if (enMarcha) return enMarcha;
   const p = calcular(docId, opciones).finally(() => _enCurso.delete(docId));
@@ -132,11 +134,12 @@ export function estructuraDe(docId, opciones = {}) {
 async function calcular(docId, { entry = null, chunks = null } = {}) {
   entry = entry ?? registry.porDocId(docId);
   chunks = chunks ?? (await store.getDocChunks(docId));
-  if (!chunks.length) return { ok: false, motivo: 'sin_fragmentos' };
+  const origen = chunks[0];
+  if (!origen) return { ok: false, motivo: 'sin_fragmentos' };
 
   const clave = `${entry?.mtimeMs ?? '-'}:${entry?.size ?? '-'}:${chunks.length}:${config.chunkSizeTokens}:${config.chunkOverlapTokens}`;
   const enCache = _cache.get(docId);
-  if (enCache && enCache.clave === clave) {
+  if (enCache && enCache.origen === origen && enCache.clave === clave) {
     _cache.delete(docId);
     _cache.set(docId, enCache); // LRU
     return enCache.valor;
@@ -147,12 +150,12 @@ async function calcular(docId, { entry = null, chunks = null } = {}) {
   let motivo = null;
   const abs = entry ? rutaAbsoluta(docId) : null;
   if (!entry || !abs) motivo = 'sin_registro';
-  else if (!mismoFichero(abs, entry)) motivo = 'fichero_cambiado_o_ausente';
+  else if (!origen.rutaReal || origen.rutaReal !== entry.rutaReal || !mismoFichero(origen.rutaReal, entry)) motivo = 'fichero_cambiado_o_ausente';
   else {
     try {
-      const x = await extractFile(abs, { maxPages: config.maxPagesPerFile, conSaltos: true, sinOcrNuevo: true });
+      const x = await extractFile(abs, { maxPages: config.maxPagesPerFile, conSaltos: true, sinOcrNuevo: true, rutaReal: origen.rutaReal });
       if (x.escaneado) motivo = 'escaneado';
-      else if (casaConIndice(x.pages, chunks)) {
+      else if (mismoFichero(origen.rutaReal, entry) && casaConIndice(x.pages, chunks)) {
         pages = x.pages;
         modo = 'exacto';
       } else motivo = 'no_casa_con_el_indice';
@@ -168,10 +171,10 @@ async function calcular(docId, { entry = null, chunks = null } = {}) {
   const rem = buscarRemisiones(texto, arbol);
   const porId = new Map(arbol.nodos.map((n) => [n.id, n]));
   // Solo los fragmentos que de verdad están indexados (el tope por documento puede dejar fuera la cola).
-  const valor = { ok: true, docId, entry, modo, motivo, texto, paginas, tramos: tramos.slice(0, chunks.length), arbol, remisiones: rem, porId };
+  const valor = { ok: true, docId, entry, origen, modo, motivo, texto, paginas, tramos: tramos.slice(0, chunks.length), arbol, remisiones: rem, porId };
   const previo = _cache.get(docId);
   if (previo) { _caracteresEnCache -= previo.valor.texto.length; _cache.delete(docId); }
-  _cache.set(docId, { clave, valor });
+  _cache.set(docId, { clave, origen, valor });
   _caracteresEnCache += texto.length;
   while (_cache.size > 1 && (_cache.size > MAX_EN_CACHE || _caracteresEnCache > MAX_CARACTERES_EN_CACHE)) {
     const k = _cache.keys().next().value;

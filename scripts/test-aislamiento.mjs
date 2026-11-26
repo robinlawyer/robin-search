@@ -210,7 +210,10 @@ async function main(){
   // por otra ruta, así que la comprobación ejercita la entrada lógica del enlace.
   const reservado=path.join(origen,'.reservado');
   fs.mkdirSync(reservado);
-  fs.writeFileSync(path.join(reservado,'informe.txt'),'Informe interno con datos reservados. RESERVADO-2468.');
+  const informeReservado=path.join(reservado,'informe.txt');
+  fs.writeFileSync(informeReservado,'Informe interno con datos reservados. RESERVADO-2468.');
+  const tiempos=new Date('2026-01-01T00:00:00.000Z');
+  fs.utimesSync(informeReservado,tiempos,tiempos);
   fs.mkdirSync(path.join(origen,'publico'));
   fs.writeFileSync(path.join(origen,'publico','propio.txt'),'Informe propio y autorizado. PROPIO-1357.');
   fs.symlinkSync(reservado,path.join(origen,'publico','enlace'),tipoEnlace);
@@ -219,7 +222,7 @@ async function main(){
   const enlace=padre.data.fragmentos?.find(f=>f.ruta_relativa.endsWith('/publico/enlace/informe.txt'));
   check('el índice del padre contiene el enlace interno con su ruta lógica',enlace?.texto.includes('RESERVADO-2468'));
   const expediente='Expedientes/Perez-Divorcio/publico';
-  await call('establecer_expediente_activo',{expediente});
+  const aperturaPublico=await call('establecer_expediente_activo',{expediente});
   const acotada=await call('buscar_documentos',{expediente,query:'Informe interno',n_resultados:20});
   check('la subcarpeta sirve su propio texto y filtra el destino real de la hermana',
     acotada.data.fragmentos?.some(f=>f.texto.includes('PROPIO-1357')) &&
@@ -248,6 +251,34 @@ async function main(){
   const ambas=await call('buscar_documentos',{expediente:dos,query:'Informe interno',n_resultados:20});
   check('el enlace interno se admite cuando su destino también está en la selección exacta',
     ambas.data.fragmentos?.some(f=>f.doc_id===enlace?.doc_id && f.texto.includes('RESERVADO-2468')));
+
+  // El destino nuevo tiene tamaño y mtime idénticos al anterior. El realpath tiene
+  // que invalidar la versión incluso en la siguiente pasada incremental.
+  const destinoNuevo=path.join(origen,'publico','.nuevo');
+  fs.mkdirSync(destinoNuevo);
+  const textoReservado=fs.readFileSync(informeReservado,'utf8');
+  const informeNuevo=path.join(destinoNuevo,'informe.txt');
+  fs.writeFileSync(informeNuevo,textoReservado.replace('RESERVADO-2468','PERMITIDO-8642').replace('reservados','permitidos'));
+  fs.utimesSync(informeNuevo,tiempos,tiempos);
+  const enlaceEnDisco=path.join(origen,'publico','enlace');
+  fs.unlinkSync(enlaceEnDisco);
+  fs.symlinkSync(destinoNuevo,enlaceEnDisco,tipoEnlace);
+
+  const ambitoPublico=aperturaPublico.data.pasa_en_cada_llamada;
+  const query='Informe interno';
+  const obsoleta=await call('buscar_documentos',{...ambitoPublico,query,n_resultados:20});
+  check('cambiar el destino a una carpeta permitida no autoriza los fragmentos anteriores',
+    !obsoleta.isError && !obsoleta.raw.includes('RESERVADO-2468') &&
+    !obsoleta.data.fragmentos?.some(f=>f.doc_id===enlace?.doc_id));
+  const lecturaObsoleta=await call('obtener_fragmento',{...ambitoPublico,doc_id:enlace?.doc_id,chunk_id:enlace?.chunk_id});
+  check('tampoco se sirve el fragmento anterior por su identificador',
+    lecturaObsoleta.isError && lecturaObsoleta.data.retirado_del_disco && !lecturaObsoleta.raw.includes('RESERVADO-2468'));
+
+  const reindexado=await call('indexar_carpeta',ambitoPublico);
+  const vigente=await call('buscar_documentos',{...ambitoPublico,query,n_resultados:20});
+  check('la pasada incremental publica el texto del destino nuevo para la misma ruta lógica',
+    !reindexado.isError && vigente.data.fragmentos?.some(f=>f.doc_id===enlace?.doc_id && f.texto.includes('PERMITIDO-8642')) &&
+    !vigente.raw.includes('RESERVADO-2468'));
 
   const fallos=results.filter(r=>!r).length;
   console.log(`\n${results.length-fallos}/${results.length} comprobaciones OK`);

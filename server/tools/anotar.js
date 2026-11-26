@@ -35,6 +35,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       doc_id: { type: 'string', description: 'El doc_id que devolvió siguiente_por_revisar.' },
       desde_fragmento: {
         type: 'integer',
@@ -129,7 +130,7 @@ export async function handler(args) {
   const auth = await ensureAuthorized();
   if (!auth.ok) return authPromptResult(auth.loginUrl, auth);
 
-  const gate = expedientes.exigirExpedienteUnico(args?.expediente ?? null);
+  const gate = expedientes.exigirExpedienteUnico(args?.expediente ?? null, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 

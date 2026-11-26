@@ -690,6 +690,7 @@ export function resolverPuerta(id, { decision, puerta, fase_origen, puerta_id, f
   return conAlmacen((d) => {
     const a = d.asuntos[b.asunto.asunto_id];
     const t = ahora();
+    if (a.estado === 'cerrado') throw new Error('El asunto está cerrado. Reábrelo antes de resolver la puerta.');
     const reabre = n < a.fase_director;
     const motivo = texto(motivo_reapertura);
     if (!Number.isInteger(fase_origen) || !texto(puerta_id)) {
@@ -861,6 +862,7 @@ export function cerrar(id, { decision, alCerrarActivo }) {
     const t = ahora();
     a.decisiones.push({ fecha: t, fase: a.fase_director, puerta: 'Cerrar el asunto', decision: dec, efecto: 'Asunto cerrado (se conserva)' });
     a.estado = 'cerrado';
+    a.puerta_id = randomUUID();
     a.actualizado_en = t;
     return { tocados: [a.asunto_id], resultado: a };
   });
@@ -882,6 +884,7 @@ export function reabrir(id, { decision }) {
     const t = ahora();
     a.decisiones.push({ fecha: t, fase: a.fase_director, puerta: 'Reabrir el asunto', decision: dec, efecto: 'Asunto reabierto' });
     a.estado = 'abierto';
+    a.puerta_id = randomUUID();
     a.actualizado_en = t;
     return { tocados: [a.asunto_id], resultado: { ok: true, asunto: vista(a, { conDecisiones: false }) } };
   });

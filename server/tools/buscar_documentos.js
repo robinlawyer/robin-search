@@ -15,7 +15,7 @@ import { ensureAuthorized, authPromptResult } from '../auth/oauth.js';
 import { log } from '../logger.js';
 import { estructuraDe, seccionDeFragmento, remisionesEn, describirRemision, rutaDe, piezasDeNodo, piezasDeRemision, claveDe } from '../estructura/documento.js';
 import { registrar } from '../estructura/piezas.js';
-import { soloEnDisco } from '../search/en-disco.js';
+import { retiradoDelDisco, soloEnDisco } from '../search/en-disco.js';
 
 export const definition = {
   name: 'buscar_documentos',
@@ -33,6 +33,7 @@ export const definition = {
   inputSchema: {
     type: 'object',
     properties: {
+      seleccion_id: expedientes.SELECCION_ID,
       query: { type: 'string', description: 'Consulta en lenguaje natural.' },
       n_resultados: {
         type: 'integer',
@@ -77,7 +78,7 @@ export async function handler(args) {
   // `carpeta_filtro` era el nombre del parámetro hasta la 1.2.x. Se sigue aceptando para no
   // romper a los clientes ya instalados, pero ahora identifica el expediente.
   const pedido = args?.expediente ?? args?.carpeta_filtro ?? null;
-  const gate = expedientes.exigirExpediente(pedido);
+  const gate = expedientes.exigirExpediente(pedido, args?.seleccion_id);
   if (!gate.ok) return fail(gate.error, gate.extra);
   const expediente = gate.expediente;
 
@@ -122,7 +123,7 @@ export async function handler(args) {
       score: Number(r.score.toFixed(4)),
     }));
 
-  const piezasPorDoc = config.seccionesEnBusqueda ? await anotarSecciones(fragmentos) : null;
+  const piezasPorDoc = config.seccionesEnBusqueda ? await anotarSecciones(fragmentos, expediente) : null;
   const res = ok({ query, expediente, n_resultados: fragmentos.length, fragmentos });
   // Con el interruptor, los títulos de sección también son texto del despacho (piezas.js).
   for (const d of piezasPorDoc?.values() ?? []) registrar(res, d);
@@ -138,9 +139,10 @@ export async function handler(args) {
 // La búsqueda no espera más de PRESUPUESTO_MS: lo que no esté listo sale como siempre, sin sección,
 // y se termina de calcular en segundo plano para la siguiente.
 const PRESUPUESTO_MS = 1500;
-async function anotarSecciones(fragmentos) {
+async function anotarSecciones(fragmentos, expediente) {
   const limite = Date.now() + PRESUPUESTO_MS;
   const piezasPorDoc = new Map();
+  const autorizadas = new Map();
   for (const f of fragmentos) {
     try {
       const pendiente = estructuraDe(f.doc_id);
@@ -153,6 +155,10 @@ async function anotarSecciones(fragmentos) {
         continue;
       }
       if (!est.ok || est.arbol.nodos.length < 2) continue;
+      if (!autorizadas.has(est)) {
+        autorizadas.set(est, !(await retiradoDelDisco(f.doc_id, est.origen, expediente)));
+      }
+      if (!autorizadas.get(est)) continue;
       const s = seccionDeFragmento(est, f.chunk_id);
       if (!s) continue;
       if (s.nodo) {
