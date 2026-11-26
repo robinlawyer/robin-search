@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import crypto from 'node:crypto';
 import { config, ensureDataDirs, expedienteForLogicalPath } from '../config.js';
 import { escribirJson, leerJson } from '../persistencia.js';
+import { confirmar } from '../escritor.js';
 
 let _cache = null;
 // docId → ruta absoluta, construido bajo demanda. Las herramientas buscaban la entrada de un
@@ -142,8 +143,40 @@ export function get(absPath) {
 // ¿El fichero ha cambiado (o es nuevo) respecto al registro?
 export function isStale(absPath, stat, rutaReal) {
   const entry = get(absPath);
-  if (!entry?.rutaReal || entry.rutaReal !== rutaReal) return true;
-  return entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs;
+  if (!entry || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return true;
+  if (entry.rutaReal) return entry.rutaReal !== rutaReal;
+  return !aceptarRutaRealLegada(absPath, entry, stat, rutaReal);
+}
+
+// 1.13 solo guardaba tamaño y mtimeMs en el registro. Se puede acreditar la ruta de
+// un fichero directo con esos datos, incluso después de completar la entrada.
+export function aceptarRutaRealLegada(abs, entry, stat, rutaReal) {
+  if (!entry || rutaReal !== abs || (entry.rutaReal && entry.rutaReal !== abs) ||
+      !stat.isFile() || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return false;
+  if (get(abs) !== entry) return false;
+  if (!entry.rutaReal && confirmar()) {
+    entry.rutaReal = abs;
+    persist();
+  }
+  return true;
+}
+
+export function statDeOrigenLegado(abs, entry) {
+  try {
+    const rutaReal = fs.realpathSync.native(abs);
+    if (rutaReal !== abs) return null;
+    const stat = fs.statSync(abs);
+    return aceptarRutaRealLegada(abs, entry, stat, rutaReal) ? stat : null;
+  } catch {
+    return null;
+  }
+}
+
+// El fragmento de 1.13 guardaba la fecha, y la huella vivía en el registro.
+// La fecha se compara con stat.mtime, que Node redondea a milisegundos.
+export function coincideFragmentoLegado(meta, entry, stat) {
+  return meta.fechaModificacion === stat.mtime.toISOString() &&
+    (meta.huella == null || meta.huella === entry.huella);
 }
 
 export function set(absPath, entry) {

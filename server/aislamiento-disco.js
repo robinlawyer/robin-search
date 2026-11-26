@@ -37,18 +37,19 @@ export async function resolverCarpetasEnDisco(carpetas) {
   return reales.filter(Boolean);
 }
 
-export async function archivoDelExpedienteEnDisco(abs, carpetasReales, rutaRealIndexada) {
+export async function statDelArchivoDelExpediente(abs, carpetasReales, rutaRealIndexada) {
   const hit = rutas.raizDe(config.roots, abs);
-  if (!hit) return false;
+  if (!hit) return null;
   try {
     const [raizReal, destino] = await Promise.all([realpath(hit.raiz.path), realpath(abs)]);
-    if (destino !== rutaRealIndexada || !mismoExpediente(hit, abs, raizReal, destino, false)) return false;
+    if (destino !== rutaRealIndexada || !mismoExpediente(hit, abs, raizReal, destino, false)) return null;
     if (carpetasReales && !(await carpetasReales).some((carpeta) => {
       const prefijo = carpeta.endsWith(path.sep) ? carpeta : carpeta + path.sep;
       return destino.startsWith(prefijo);
-    })) return false;
-    return (await fs.promises.stat(destino)).isFile();
+    })) return null;
+    const stat = await fs.promises.stat(destino);
+    return stat.isFile() ? stat : null;
   } catch {
-    return false;
+    return null;
   }
 }

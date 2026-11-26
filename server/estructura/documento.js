@@ -149,13 +149,18 @@ async function calcular(docId, { entry = null, chunks = null } = {}) {
   let modo = 'aproximado';
   let motivo = null;
   const abs = entry ? rutaAbsoluta(docId) : null;
+  let rutaReal = origen.rutaReal;
+  if (entry && abs && !rutaReal) {
+    const stat = registry.statDeOrigenLegado(abs, entry);
+    if (stat && registry.coincideFragmentoLegado(origen, entry, stat)) rutaReal = abs;
+  }
   if (!entry || !abs) motivo = 'sin_registro';
-  else if (!origen.rutaReal || origen.rutaReal !== entry.rutaReal || !mismoFichero(origen.rutaReal, entry)) motivo = 'fichero_cambiado_o_ausente';
+  else if (!rutaReal || (origen.rutaReal && rutaReal !== entry.rutaReal) || !mismoFichero(rutaReal, entry)) motivo = 'fichero_cambiado_o_ausente';
   else {
     try {
-      const x = await extractFile(abs, { maxPages: config.maxPagesPerFile, conSaltos: true, sinOcrNuevo: true, rutaReal: origen.rutaReal });
+      const x = await extractFile(abs, { maxPages: config.maxPagesPerFile, conSaltos: true, sinOcrNuevo: true, rutaReal });
       if (x.escaneado) motivo = 'escaneado';
-      else if (mismoFichero(origen.rutaReal, entry) && casaConIndice(x.pages, chunks)) {
+      else if (mismoFichero(rutaReal, entry) && casaConIndice(x.pages, chunks)) {
         pages = x.pages;
         modo = 'exacto';
       } else motivo = 'no_casa_con_el_indice';

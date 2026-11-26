@@ -1031,7 +1031,7 @@ export function resellar(docId, campos) {
 // `origen` solo se toma lo que sale del contenido (texto, página, vector). También vale sobre sí
 // mismo (origen = destino): el mismo fichero con otra fecha y el mismo contenido. Devuelve cuántos
 // fragmentos escribió, o null si `origen` no está completo (quien llama indexa entonces de cero).
-export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expediente, rutaReal, huella, fechaModificacion }) {
+export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expediente, rutaReal, huella, fechaModificacion, fechaOrigenLegado }) {
   return conCerrojo(async () => {
     if (!esDocIdValido(origen) || !esDocIdValido(destino)) return null;
     await catalogoAlDia();
@@ -1039,8 +1039,15 @@ export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expedi
     if (!cab) return null;
     const trozos = leerDocCompleto(cab);
     // La versión del origen puede haber cambiado entre consultar el registro y tomar el cerrojo.
-    if (!trozos.length || trozos.length !== cab.n ||
-        !trozos.every(({ metadata }) => metadata.rutaReal && metadata.huella === huella)) return null;
+    if (!trozos.length || trozos.length !== cab.n) return null;
+    let fechaLegada;
+    const coincide = trozos.every(({ metadata }) => {
+      if (metadata.rutaReal) return metadata.huella === huella;
+      fechaLegada ??= fechaOrigenLegado?.();
+      return fechaLegada && metadata.fechaModificacion === fechaLegada &&
+        (metadata.huella == null || metadata.huella === huella);
+    });
+    if (!coincide) return null;
     // Mismos campos y en el mismo orden que escribe el indexado.
     const lista = trozos.map(({ chunkId, vector, metadata: { texto, pagina } }) => ({
       chunkId,

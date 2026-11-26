@@ -402,7 +402,7 @@ function origenConHuella(huella, abs) {
   // Primero el propio fichero (misma ruta, otra fecha), después cualquier otra copia.
   const candidatos = registry.conHuella(huella).sort((x, y) => (y[0] === abs) - (x[0] === abs));
   for (const [absOrigen, e] of candidatos) {
-    if (!e?.docId || !e.rutaReal) continue;
+    if (!e?.docId || (!e.rutaReal && !registry.statDeOrigenLegado(absOrigen, e))) continue;
     if (e.numChunks > 0) {
       const cab = store.cabecera(e.docId);
       if (cab && cab.n === e.numChunks) return { abs: absOrigen, entrada: e };
@@ -522,6 +522,7 @@ async function reutilizar({ abs, rutaReal, stat, huella, docId, root, rutaLogica
     rutaReal,
     huella,
     fechaModificacion: stat.mtime.toISOString(),
+    fechaOrigenLegado: () => registry.statDeOrigenLegado(origen.abs, e)?.mtime.toISOString(),
   });
   if (n === null) return null;
   if (!mismoFichero(rutaReal, stat)) delete base.huella;

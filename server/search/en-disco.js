@@ -10,10 +10,11 @@
 //
 // El destino real tiene que coincidir con el de la versión indexada que se está consultando.
 
-import { archivoDelExpedienteEnDisco, resolverCarpetasEnDisco } from '../aislamiento-disco.js';
+import { statDelArchivoDelExpediente, resolverCarpetasEnDisco } from '../aislamiento-disco.js';
 import { logicalPath, expedienteForLogicalPath } from '../config.js';
 import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
+import { getChunk } from './store.js';
 
 export const AVISO_RETIRADO =
   'No se puede verificar el origen del documento indexado. Puede haberse borrado, movido ' +
@@ -53,14 +54,26 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   if (!docId) return false;
   const abs = rutaEnDisco(docId, meta);
   if (!abs) return Boolean(carpetasReales || meta?.rutaRelativa || meta?.ruta_relativa);
-  // Si se han leído fragmentos, su origen pertenece a esa versión y nunca se toma del
-  // registro: este podría corresponder a un reindexado que acaba de terminar.
-  const version = meta ?? registry.porDocId(docId);
+  // Los fragmentos con rutaReal acreditan su propio origen. Para los de 1.13 solo
+  // se admite la ruta directa y se cotejan sus metadatos con el registro.
+  const entry = meta?.rutaReal ? null : registry.porDocId(docId);
+  const version = meta ?? entry;
   const logica = version?.rutaRelativa ?? version?.ruta_relativa;
   if (logica && expedienteForLogicalPath(logica).normalize('NFC') !==
       expedienteForLogicalPath(logicalPath(abs)).normalize('NFC')) return true;
-  if (!version?.rutaReal) return true; // Un índice antiguo requiere reindexar para acreditar el origen.
-  return !(await archivoDelExpedienteEnDisco(abs, carpetasReales, version.rutaReal));
+  if (version?.rutaReal) return !(await statDelArchivoDelExpediente(abs, carpetasReales, version.rutaReal));
+  if (!entry || (entry.rutaReal && entry.rutaReal !== abs)) return true;
+  const fragmento = meta === entry ? null : meta;
+  // En 1.13 el fragmento carecía de huella. Si ya se ha reindexado, no se puede
+  // acreditar la versión anterior con el registro nuevo aunque coincida la fecha.
+  if (fragmento && fragmento.huella == null) {
+    const vigente = await getChunk(docId, fragmento.chunkId).catch(() => null);
+    if (!vigente || vigente.rutaReal || vigente.fechaModificacion !== fragmento.fechaModificacion ||
+        vigente.texto !== fragmento.texto) return true;
+  }
+  const stat = await statDelArchivoDelExpediente(abs, carpetasReales, abs);
+  if (!stat || (fragmento && !registry.coincideFragmentoLegado(fragmento, entry, stat))) return true;
+  return !registry.aceptarRutaRealLegada(abs, entry, stat, abs);
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como
