@@ -55,13 +55,15 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   const abs = rutaEnDisco(docId, meta);
   if (!abs) return Boolean(carpetasReales || meta?.rutaRelativa || meta?.ruta_relativa);
   // Los fragmentos con rutaReal acreditan su propio origen. Para los de 1.13 solo
-  // se admite la ruta directa y se cotejan sus metadatos con el registro.
+  // se admite la ruta directa tras comprobar los metadatos y el contenido.
   const entry = meta?.rutaReal ? null : registry.porDocId(docId);
   const version = meta ?? entry;
   const logica = version?.rutaRelativa ?? version?.ruta_relativa;
   if (logica && expedienteForLogicalPath(logica).normalize('NFC') !==
       expedienteForLogicalPath(logicalPath(abs)).normalize('NFC')) return true;
-  if (version?.rutaReal) return !(await statDelArchivoDelExpediente(abs, carpetasReales, version.rutaReal));
+  if (version?.rutaReal && (meta || !entry?.verificacionLegada)) {
+    return !(await statDelArchivoDelExpediente(abs, carpetasReales, version.rutaReal));
+  }
   if (!entry || (entry.rutaReal && entry.rutaReal !== abs)) return true;
   const fragmento = meta === entry ? null : meta;
   // En 1.13 el fragmento carecía de huella. Si ya se ha reindexado, no se puede
@@ -73,7 +75,7 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   }
   const stat = await statDelArchivoDelExpediente(abs, carpetasReales, abs);
   if (!stat || (fragmento && !registry.coincideFragmentoLegado(fragmento, entry, stat))) return true;
-  return !registry.aceptarRutaRealLegada(abs, entry, stat, abs);
+  return !(await registry.aceptarRutaRealLegada(abs, entry, stat, abs));
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como

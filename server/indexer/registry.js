@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { config, ensureDataDirs, expedienteForLogicalPath } from '../config.js';
 import { escribirJson, leerJson } from '../persistencia.js';
 import { confirmar } from '../escritor.js';
+import { mismoFichero, sha256De } from './huella.js';
 
 let _cache = null;
 // docId → ruta absoluta, construido bajo demanda. Las herramientas buscaban la entrada de un
@@ -141,32 +142,48 @@ export function get(absPath) {
 }
 
 // ¿El fichero ha cambiado (o es nuevo) respecto al registro?
-export function isStale(absPath, stat, rutaReal) {
+export async function isStale(absPath, stat, rutaReal) {
   const entry = get(absPath);
   if (!entry || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return true;
-  if (entry.rutaReal) return entry.rutaReal !== rutaReal;
-  return !aceptarRutaRealLegada(absPath, entry, stat, rutaReal);
+  if (entry.rutaReal && entry.rutaReal !== rutaReal) return true;
+  if (entry.rutaReal && (!entry.verificacionLegada || entry.verificacionLegada === identidad(stat))) return false;
+  return !(await aceptarRutaRealLegada(absPath, entry, stat, rutaReal));
 }
 
-// 1.13 solo guardaba tamaño y mtimeMs en el registro. Se puede acreditar la ruta de
-// un fichero directo con esos datos, incluso después de completar la entrada.
-export function aceptarRutaRealLegada(abs, entry, stat, rutaReal) {
+// Identifica la versión comprobada para que el barrido no relea los ficheros ya migrados.
+function identidad(stat) {
+  return `${stat.dev}:${stat.ino}:${stat.ctimeMs}`;
+}
+
+// 1.13 guardaba SHA-256 del contenido y un sufijo de ajustes que incluye la versión.
+// Basta cotejar el contenido para acreditar el origen de los fragmentos existentes.
+export async function aceptarRutaRealLegada(abs, entry, stat, rutaReal) {
   if (!entry || rutaReal !== abs || (entry.rutaReal && entry.rutaReal !== abs) ||
       !stat.isFile() || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return false;
-  if (get(abs) !== entry) return false;
-  if (!entry.rutaReal && confirmar()) {
+  const huella = entry.huella;
+  const registrada = typeof huella === 'string' && /^([a-f0-9]{64}):[a-f0-9]{12}$/.exec(huella);
+  if (!registrada || get(abs) !== entry) return false;
+  try {
+    if (await sha256De(abs, stat) !== registrada[1]) return false;
+  } catch {
+    return false;
+  }
+  if (get(abs) !== entry || entry.huella !== huella || !mismoFichero(abs, stat)) return false;
+  const verificacion = identidad(stat);
+  if ((!entry.rutaReal || entry.verificacionLegada !== verificacion) && confirmar()) {
     entry.rutaReal = abs;
+    entry.verificacionLegada = verificacion;
     persist();
   }
   return true;
 }
 
-export function statDeOrigenLegado(abs, entry) {
+export async function statDeOrigenLegado(abs, entry) {
   try {
     const rutaReal = fs.realpathSync.native(abs);
     if (rutaReal !== abs) return null;
     const stat = fs.statSync(abs);
-    return aceptarRutaRealLegada(abs, entry, stat, rutaReal) ? stat : null;
+    return (await aceptarRutaRealLegada(abs, entry, stat, rutaReal)) ? stat : null;
   } catch {
     return null;
   }

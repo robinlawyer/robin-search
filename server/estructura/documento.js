@@ -151,7 +151,7 @@ async function calcular(docId, { entry = null, chunks = null } = {}) {
   const abs = entry ? rutaAbsoluta(docId) : null;
   let rutaReal = origen.rutaReal;
   if (entry && abs && !rutaReal) {
-    const stat = registry.statDeOrigenLegado(abs, entry);
+    const stat = await registry.statDeOrigenLegado(abs, entry);
     if (stat && registry.coincideFragmentoLegado(origen, entry, stat)) rutaReal = abs;
   }
   if (!entry || !abs) motivo = 'sin_registro';

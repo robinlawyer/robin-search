@@ -1040,10 +1040,11 @@ export function copiarDoc(origen, destino, { fichero, rutaRelativa, raiz, expedi
     const trozos = leerDocCompleto(cab);
     // La versión del origen puede haber cambiado entre consultar el registro y tomar el cerrojo.
     if (!trozos.length || trozos.length !== cab.n) return null;
-    let fechaLegada;
+    const fechaLegada = trozos.some(({ metadata }) => !metadata.rutaReal)
+      ? await fechaOrigenLegado?.()
+      : null;
     const coincide = trozos.every(({ metadata }) => {
       if (metadata.rutaReal) return metadata.huella === huella;
-      fechaLegada ??= fechaOrigenLegado?.();
       return fechaLegada && metadata.fechaModificacion === fechaLegada &&
         (metadata.huella == null || metadata.huella === huella);
     });

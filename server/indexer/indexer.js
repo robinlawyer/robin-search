@@ -17,6 +17,7 @@ import { esCarpetaDeEscritos } from '../escritos.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { mismoFichero, sha256De } from './huella.js';
 import {
   config,
   VERSION,
@@ -290,7 +291,7 @@ export async function indexFile(absPath, { force = false, paralelo = false } = {
   } catch {
     return indexFileSinMarca(abs, { force });
   }
-  if (!force && !registry.isStale(abs, stat, rutaReal)) {
+  if (!force && !(await registry.isStale(abs, stat, rutaReal))) {
     return { ruta: logicalPath(abs), estado: 'sin_cambios' };
   }
   // Fichero de la nube sin descargar: ni se abre. Abrirlo cuesta un timeout de minutos y acaba
@@ -369,13 +370,7 @@ function leerEnSerie(fn) {
 // (extensión, troceado, OCR, modelo y versión de RobinSearch, que puede cambiar los lectores).
 // Dos ficheros con la misma huella dan los mismos fragmentos y los mismos vectores.
 async function huellaDe(abs, rutaReal) {
-  const h = crypto.createHash('sha256');
-  await new Promise((resolve, reject) => {
-    fs.createReadStream(rutaReal)
-      .on('data', (d) => h.update(d))
-      .on('end', resolve)
-      .on('error', reject);
-  });
+  const contenido = await sha256De(rutaReal);
   const ajustes = [
     VERSION,
     path.extname(abs).toLowerCase(),
@@ -390,7 +385,7 @@ async function huellaDe(abs, rutaReal) {
     config.ocrDpi,
     config.ocrMaxPages,
   ].join('|');
-  return `${h.digest('hex')}:${crypto.createHash('sha1').update(ajustes).digest('hex').slice(0, 12)}`;
+  return `${contenido}:${crypto.createHash('sha1').update(ajustes).digest('hex').slice(0, 12)}`;
 }
 
 // Huellas de lo que se está indexando AHORA: la segunda copia de un fichero espera a la primera
@@ -398,11 +393,11 @@ async function huellaDe(abs, rutaReal) {
 const _huellasEnCurso = new Map();
 
 // Un documento ya indexado con esta huella y completo en el índice (o null).
-function origenConHuella(huella, abs) {
+async function origenConHuella(huella, abs) {
   // Primero el propio fichero (misma ruta, otra fecha), después cualquier otra copia.
   const candidatos = registry.conHuella(huella).sort((x, y) => (y[0] === abs) - (x[0] === abs));
   for (const [absOrigen, e] of candidatos) {
-    if (!e?.docId || (!e.rutaReal && !registry.statDeOrigenLegado(absOrigen, e))) continue;
+    if (!e?.docId || (!e.rutaReal && !(await registry.statDeOrigenLegado(absOrigen, e)))) continue;
     if (e.numChunks > 0) {
       const cab = store.cabecera(e.docId);
       if (cab && cab.n === e.numChunks) return { abs: absOrigen, entrada: e };
@@ -426,7 +421,7 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
     return { ruta: rutaLogica, estado: 'omitido', motivo: 'no_existe' };
   }
 
-  if (!force && !registry.isStale(abs, stat, rutaReal)) {
+  if (!force && !(await registry.isStale(abs, stat, rutaReal))) {
     return { ruta: rutaLogica, estado: 'sin_cambios' };
   }
 
@@ -486,21 +481,8 @@ function entradaBase({ rutaReal, stat, docId, root, rutaLogica, expediente }) {
   };
 }
 
-// ¿Sigue el fichero como estaba al calcular la huella? Si ha cambiado entretanto, lo indexado no
-// corresponde a esa huella y no se guarda (la siguiente pasada lo vuelve a ver cambiado).
-function mismoFichero(abs, stat) {
-  try {
-    const ahora = fs.statSync(abs);
-    return fs.realpathSync.native(abs) === abs &&
-      ahora.dev === stat.dev && ahora.ino === stat.ino && ahora.ctimeMs === stat.ctimeMs &&
-      ahora.size === stat.size && ahora.mtimeMs === stat.mtimeMs;
-  } catch {
-    return false;
-  }
-}
-
 async function reutilizar({ abs, rutaReal, stat, huella, docId, root, rutaLogica, expediente }) {
-  const origen = origenConHuella(huella, abs);
+  const origen = await origenConHuella(huella, abs);
   if (!origen) return null;
   const e = origen.entrada;
   const base = { ...entradaBase({ rutaReal, stat, docId, root, rutaLogica, expediente }), numPages: e.numPages ?? null, huella };
@@ -522,7 +504,7 @@ async function reutilizar({ abs, rutaReal, stat, huella, docId, root, rutaLogica
     rutaReal,
     huella,
     fechaModificacion: stat.mtime.toISOString(),
-    fechaOrigenLegado: () => registry.statDeOrigenLegado(origen.abs, e)?.mtime.toISOString(),
+    fechaOrigenLegado: async () => (await registry.statDeOrigenLegado(origen.abs, e))?.mtime.toISOString(),
   });
   if (n === null) return null;
   if (!mismoFichero(rutaReal, stat)) delete base.huella;
@@ -680,7 +662,7 @@ async function planificar(files, force = false) {
     try {
       const rutaReal = fs.realpathSync.native(abs);
       const st = fs.statSync(rutaReal);
-      const pendiente = force || registry.isStale(abs, st, rutaReal);
+      const pendiente = force || (await registry.isStale(abs, st, rutaReal));
       stat = { size: st.size, mtimeMs: st.mtimeMs, pendiente };
       if (pendiente) {
         bytesPendientes += st.size;
