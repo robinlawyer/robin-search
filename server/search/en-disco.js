@@ -55,7 +55,7 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   const abs = rutaEnDisco(docId, meta);
   if (!abs) return Boolean(carpetasReales || meta?.rutaRelativa || meta?.ruta_relativa);
   // Los fragmentos con rutaReal acreditan su propio origen. Para los de 1.13 solo
-  // se admite la ruta directa tras comprobar los metadatos y el contenido.
+  // se admite la ruta directa con la identidad verificada o un marcador provisional.
   const entry = meta?.rutaReal ? null : registry.porDocId(docId);
   const version = meta ?? entry;
   const logica = version?.rutaRelativa ?? version?.ruta_relativa;
@@ -75,7 +75,7 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
   }
   const stat = await statDelArchivoDelExpediente(abs, carpetasReales, abs);
   if (!stat || (fragmento && !registry.coincideFragmentoLegado(fragmento, entry, stat))) return true;
-  return !(await registry.aceptarRutaRealLegada(abs, entry, stat, abs));
+  return !registry.origenLegadoVisible(abs, entry, stat);
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como

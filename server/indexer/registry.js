@@ -12,7 +12,8 @@ import crypto from 'node:crypto';
 import { config, ensureDataDirs, expedienteForLogicalPath } from '../config.js';
 import { escribirJson, leerJson } from '../persistencia.js';
 import { confirmar } from '../escritor.js';
-import { mismoFichero, sha256De } from './huella.js';
+import { mismoFichero, sha256DeConPlazo } from './huella.js';
+import * as nube from './nube.js';
 
 let _cache = null;
 // docId → ruta absoluta, construido bajo demanda. Las herramientas buscaban la entrada de un
@@ -141,49 +142,74 @@ export function get(absPath) {
   return load()[absPath] ?? null;
 }
 
-// ¿El fichero ha cambiado (o es nuevo) respecto al registro?
-export async function isStale(absPath, stat, rutaReal) {
-  const entry = get(absPath);
-  if (!entry || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return true;
-  if (entry.rutaReal && entry.rutaReal !== rutaReal) return true;
-  if (entry.rutaReal && (!entry.verificacionLegada || entry.verificacionLegada === identidad(stat))) return false;
-  return !(await aceptarRutaRealLegada(absPath, entry, stat, rutaReal));
-}
-
 // Identifica la versión comprobada para que el barrido no relea los ficheros ya migrados.
 function identidad(stat) {
   return `${stat.dev}:${stat.ino}:${stat.ctimeMs}`;
 }
 
-// 1.13 guardaba SHA-256 del contenido y un sufijo de ajustes que incluye la versión.
-// Basta cotejar el contenido para acreditar el origen de los fragmentos existentes.
-export async function aceptarRutaRealLegada(abs, entry, stat, rutaReal) {
-  if (!entry || rutaReal !== abs || (entry.rutaReal && entry.rutaReal !== abs) ||
-      !stat.isFile() || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return false;
+function coincideOrigenLegado(abs, entry, stat, rutaReal) {
+  return entry && rutaReal === abs && (!entry.rutaReal || entry.rutaReal === abs) &&
+    stat.isFile() && entry.size === stat.size && entry.mtimeMs === stat.mtimeMs && get(abs) === entry;
+}
+
+function huellaLegada(entry) {
+  // 1.13 guardaba el SHA-256 seguido de un sufijo de ajustes que incluye la versión.
+  return /^([a-f0-9]{64}):[a-f0-9]{12}$/.exec(entry.huella ?? '')?.[1];
+}
+
+// Solo metadatos. Los candidatos a migrar se comprueban al indexar, fuera de la planificación.
+export function estadoEnRegistro(abs, stat, rutaReal) {
+  const entry = get(abs);
+  if (!entry || entry.size !== stat.size || entry.mtimeMs !== stat.mtimeMs) return 'cambiado';
+  if (entry.rutaReal && !entry.verificacionLegada) return entry.rutaReal === rutaReal ? 'vigente' : 'cambiado';
+  if (entry.huellaLegadaDiscrepante || !coincideOrigenLegado(abs, entry, stat, rutaReal)) return 'cambiado';
+  if (nube.sinBloques(stat)) return 'verificar';
+  if (entry.rutaReal && entry.verificacionLegada === identidad(stat)) return 'vigente';
+  return huellaLegada(entry) ? 'verificar' : 'cambiado';
+}
+
+export function origenLegadoVisible(abs, entry, stat) {
+  if (!coincideOrigenLegado(abs, entry, stat, abs) || entry.huellaLegadaDiscrepante) return false;
+  // Mientras solo haya un marcador directo, se sirven los fragmentos de forma provisional.
+  if (nube.sinBloques(stat)) return !entry.rutaReal || Boolean(entry.verificacionLegada);
+  return entry.rutaReal === abs && entry.verificacionLegada === identidad(stat);
+}
+
+// true: coincide. false: hay que reindexar. null: se volverá a verificar en otra pasada.
+export async function verificarRutaRealLegada(abs, entry, stat) {
+  if (!coincideOrigenLegado(abs, entry, stat, abs)) return false;
+  if (nube.sinBloques(stat) || !mismoFichero(abs, stat)) return null;
   const huella = entry.huella;
-  const registrada = typeof huella === 'string' && /^([a-f0-9]{64}):[a-f0-9]{12}$/.exec(huella);
-  if (!registrada || get(abs) !== entry) return false;
-  try {
-    if (await sha256De(abs, stat) !== registrada[1]) return false;
-  } catch {
+  const registrada = huellaLegada(entry);
+  if (!registrada) return false;
+  const sha = await sha256DeConPlazo(abs, stat);
+  if (sha === null || get(abs) !== entry || entry.huella !== huella || !mismoFichero(abs, stat)) return null;
+  if (sha !== registrada) {
+    // Una segunda deshidratación no debe devolver a las consultas los fragmentos invalidados.
+    if (confirmar()) {
+      entry.huellaLegadaDiscrepante = true;
+      persist({ ya: true });
+    }
     return false;
   }
-  if (get(abs) !== entry || entry.huella !== huella || !mismoFichero(abs, stat)) return false;
-  const verificacion = identidad(stat);
-  if ((!entry.rutaReal || entry.verificacionLegada !== verificacion) && confirmar()) {
+  if (confirmar()) {
     entry.rutaReal = abs;
-    entry.verificacionLegada = verificacion;
+    entry.verificacionLegada = identidad(stat);
     persist();
   }
   return true;
 }
 
-export async function statDeOrigenLegado(abs, entry) {
+// Para releer o reutilizar el origen hacen falta bytes locales y una identidad acreditada.
+export async function statDeOrigenLegado(abs, entry, { verificar = false } = {}) {
   try {
     const rutaReal = fs.realpathSync.native(abs);
     if (rutaReal !== abs) return null;
     const stat = fs.statSync(abs);
-    return (await aceptarRutaRealLegada(abs, entry, stat, rutaReal)) ? stat : null;
+    if (entry?.huellaLegadaDiscrepante || !coincideOrigenLegado(abs, entry, stat, rutaReal) || nube.sinBloques(stat)) return null;
+    if (origenLegadoVisible(abs, entry, stat)) return stat;
+    if (!verificar || nube.necesitaTraerse(stat) || nube.estaPendiente(abs)) return null;
+    return (await verificarRutaRealLegada(abs, entry, stat)) ? stat : null;
   } catch {
     return null;
   }
@@ -352,4 +378,4 @@ export function stats() {
   return { documentos, fragmentos, sinOcr };
 }
 
-export default { contarEnMemoria, docIdForAbsPath, porDocId, rutaDeDocId, conHuella, get, isStale, set, remove, renombrarClave, removeMany, vaciar, all, entries, backfillExpediente, stats, guardarPendiente, descartarPendiente, empezadoVacio };
+export default { contarEnMemoria, docIdForAbsPath, porDocId, rutaDeDocId, conHuella, get, estadoEnRegistro, set, remove, renombrarClave, removeMany, vaciar, all, entries, backfillExpediente, stats, guardarPendiente, descartarPendiente, empezadoVacio };

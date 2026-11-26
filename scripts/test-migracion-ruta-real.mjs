@@ -42,6 +42,7 @@ fs.symlinkSync(fuera, sustituido, tipoEnlace);
 const { logicalPath, expedienteForLogicalPath } = await import('../server/config.js');
 const store = await import('../server/search/store.js');
 const registry = await import('../server/indexer/registry.js');
+const { default: nube } = await import('../server/indexer/nube.js');
 const escritor = await import('../server/escritor.js');
 const { indexFile, indexFolder } = await import('../server/indexer/indexer.js');
 const { retiradoDelDisco, soloEnDisco } = await import('../server/search/en-disco.js');
@@ -94,7 +95,8 @@ try {
   assert.equal(await retiradoDelDisco(externo.docId, externo.metadata, ambito), true,
     'el contenido externo queda oculto aunque el fichero directo coincida en tamaño y mtime');
   const visibles = await soloEnDisco([regular, otro, ligado, externo], 'docId', undefined, ambito);
-  assert.deepEqual(visibles.items, [regular]);
+  assert.deepEqual(visibles.items, [],
+    'el lector oculta el fichero local hasta que el indexador coteje su huella');
   assert.equal(registry.get(normales[0]).rutaReal, undefined, 'la instancia lectora no escribe el registro');
 
   assert.equal(escritor.adquirir(), true);
@@ -154,6 +156,125 @@ try {
     registry.remove(copia);
     assert.equal(registry.get(origen).rutaReal, origen);
     assert.equal(await retiradoDelDisco(reutilizable.docId, reutilizable.metadata), false);
+  }
+  // Simula la deshidratación sin depender de una cuenta de nube. El proveedor mantiene
+  // tamaño y mtime y una apertura queda esperando hasta que se simula su reconexión.
+  const marcador = path.join(caso, 'marcador.txt');
+  const textoNube = textoAntiguo.repeat(200);
+  const textoDescargado = textoNuevo.repeat(200);
+  fs.writeFileSync(marcador, textoNube);
+  fs.utimesSync(marcador, fecha, fecha);
+  const legadoNube = await guardarLegado(marcador, textoNube);
+  const statSync = fs.statSync;
+  const statAsync = fs.promises.stat;
+  const abrir = fs.promises.open;
+  const traer = nube.traer;
+  let desconectado = true;
+  let aperturasSinDescargar = 0;
+  let rechazarDescarga;
+  let cotejoTrasDescarga = false;
+  let siguioOculto = false;
+  const bloques = (abs, stat) => {
+    if (abs === marcador && desconectado) stat.blocks = 0;
+    return stat;
+  };
+  fs.statSync = (abs, ...args) => bloques(abs, statSync(abs, ...args));
+  fs.promises.stat = async (abs, ...args) => bloques(abs, await statAsync(abs, ...args));
+  fs.promises.open = async (abs, ...args) => {
+    if (abs === marcador && desconectado) {
+      aperturasSinDescargar += 1;
+      return new Promise((_, reject) => { rechazarDescarga = reject; });
+    }
+    if (abs === marcador && registry.get(marcador).huellaLegadaDiscrepante) {
+      // Al iniciar el reindexado ya se detectó la discrepancia y aún quedan fragmentos antiguos.
+      desconectado = true;
+      try {
+        siguioOculto = await retiradoDelDisco(legadoNube.docId, legadoNube.metadata, ambito);
+      } finally {
+        desconectado = false;
+      }
+    }
+    return abrir(abs, ...args);
+  };
+  nube.traer = async (abs, ...args) => {
+    const r = await traer(abs, ...args);
+    if (abs === marcador) {
+      assert.equal(r.estado, 'ok');
+      assert.equal(await retiradoDelDisco(legadoNube.docId, legadoNube.metadata, ambito), true,
+        'en cuanto hay bytes locales se oculta el fragmento anterior a la espera del cotejo');
+      cotejoTrasDescarga = true;
+    }
+    return r;
+  };
+  try {
+    const pasadaNube = await indexFolder();
+    assert.equal(pasadaNube.errores, 0);
+    assert.equal(pasadaNube.no_indexables.no_descargados, 1);
+    assert.equal(await retiradoDelDisco(legadoNube.docId, legadoNube.metadata, ambito), false);
+    assert.equal(aperturasSinDescargar, 0, 'el barrido y la consulta dejan la apertura a la cola de descarga');
+    registry.guardarPendiente();
+    assert.equal(JSON.parse(fs.readFileSync(path.join(process.env.ROBIN_DATA_DIR, 'files.json')))[marcador].rutaReal,
+      undefined, 'la ruta provisional no se persiste como acreditada');
+
+    await nube.revisar({ forzar: true });
+    assert.equal(aperturasSinDescargar, 1, 'el flujo de nube intenta descargar en segundo plano');
+    assert.equal(await retiradoDelDisco(legadoNube.docId, legadoNube.metadata, ambito), false);
+    assert.equal(store.cabecera(legadoNube.docId).gen, legadoNube.gen);
+    rechazarDescarga(Object.assign(new Error('Proveedor desconectado'), { code: 'ENOTCONN' }));
+
+    fs.writeFileSync(marcador, textoDescargado);
+    fs.utimesSync(marcador, fecha, fecha);
+    desconectado = false;
+    const stat = statSync(marcador);
+    assert.equal(stat.size, registry.get(marcador).size);
+    assert.equal(stat.mtimeMs, registry.get(marcador).mtimeMs);
+    const revisada = await nube.revisar({
+      forzar: true,
+      indexar: (abs) => indexFile(abs, { desdeNube: true }),
+    });
+    assert.equal(revisada.pendientes, 0);
+    assert.equal(cotejoTrasDescarga, true, 'el reindexado pasa por traer antes de cotejar la huella');
+    assert.equal(siguioOculto, true, 'la discrepancia invalida también un marcador que reaparezca antes del reindexado');
+    assert.notEqual(store.cabecera(legadoNube.docId).gen, legadoNube.gen);
+    assert.match((await store.getChunk(legadoNube.docId, 0)).texto, /despacho interno/);
+    assert.equal(await retiradoDelDisco(legadoNube.docId, legadoNube.metadata, ambito), true);
+  } finally {
+    rechazarDescarga?.(new Error('Fin de la prueba'));
+    fs.statSync = statSync;
+    fs.promises.stat = statAsync;
+    fs.promises.open = abrir;
+    nube.traer = traer;
+  }
+
+  const lento = path.join(caso, 'local-lento.txt');
+  const nuevo = path.join(caso, 'local-nuevo.txt');
+  fs.writeFileSync(lento, 'Documento local con la lectura detenida.');
+  const legadoLento = await guardarLegado(lento, 'Documento local con la lectura detenida.');
+  fs.writeFileSync(nuevo, 'Documento por indexar antes de la verificación.');
+  fs.utimesSync(nuevo, fecha, fecha);
+  let soltarLectura;
+  let aperturasLento = 0;
+  let nuevoYaIndexado = false;
+  fs.promises.open = async (abs, ...args) => {
+    if (abs === lento) {
+      aperturasLento += 1;
+      nuevoYaIndexado = Boolean(registry.get(nuevo));
+      await new Promise((resolve) => { soltarLectura = resolve; });
+    }
+    return abrir(abs, ...args);
+  };
+  try {
+    const pasadaLocal = await indexFolder();
+    assert.equal(pasadaLocal.errores, 0);
+    assert.equal(pasadaLocal.indexados, 1);
+    assert.equal(nuevoYaIndexado, true, 'el fichero nuevo avanza antes de la lectura de verificación');
+    assert.equal(aperturasLento, 1, 'se aplaza el fichero local sin volver a abrirlo');
+    assert.equal(await retiradoDelDisco(legadoLento.docId, legadoLento.metadata, ambito), true);
+    assert.equal(aperturasLento, 1, 'la consulta no inicia ni espera otra lectura');
+    assert.equal(registry.get(lento).rutaReal, undefined);
+  } finally {
+    soltarLectura?.();
+    fs.promises.open = abrir;
   }
   console.log('OK  Se conserva el legado con huella coincidente y se reindexan las entradas sin origen acreditado.');
 } finally {

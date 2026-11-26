@@ -137,7 +137,10 @@ async function calcular(docId, { entry = null, chunks = null } = {}) {
   const origen = chunks[0];
   if (!origen) return { ok: false, motivo: 'sin_fragmentos' };
 
-  const clave = `${entry?.mtimeMs ?? '-'}:${entry?.size ?? '-'}:${chunks.length}:${config.chunkSizeTokens}:${config.chunkOverlapTokens}`;
+  const clave = [
+    entry?.mtimeMs, entry?.size, entry?.verificacionLegada,
+    chunks.length, config.chunkSizeTokens, config.chunkOverlapTokens,
+  ].join(':');
   const enCache = _cache.get(docId);
   if (enCache && enCache.origen === origen && enCache.clave === clave) {
     _cache.delete(docId);

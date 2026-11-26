@@ -485,7 +485,7 @@ export async function bootstrap({ initialIndex = true, watch = true, warmModel =
       // siguiente pueden pasar horas y el índice puede haber cambiado de dueño.
       const indexarSiEscribo = async (ruta) => {
         if (!escritor.soyEscritor()) return;
-        await indexFile(ruta, { force: true });
+        return indexFile(ruta, { desdeNube: true });
       };
       nube.arrancar({ indexar: indexarSiEscribo });
       nube.revisar({ indexar: indexarSiEscribo, forzar: true })

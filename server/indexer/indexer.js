@@ -121,30 +121,7 @@ export function avisoGoogleNativos(n) {
 // iCloud deja «.Demanda.pdf.icloud» en lugar del fichero mientras no se descarga.
 const RE_ICLOUD = /^\.(.+)\.icloud$/i;
 
-// ── Ficheros de la nube que NO están descargados en este equipo ────────────────────────────
-//
-// 19-sep-2026 (Eduardo, Mac con iCloud): 202 ficheros con `ETIMEDOUT: connection timed out, read`.
-// Eran ficheros que iCloud enseña en la carpeta pero cuyo contenido no está en el disco: al
-// abrirlos, el sistema intenta bajarlos y, si no puede, la lectura se agota minutos después. Se
-// perdía el tiempo fichero a fichero y salían como «error de indexado» — y no hay nada roto.
-//
-// Se detectan ANTES de leerlos: un fichero con tamaño pero SIN bloques asignados en disco es un
-// marcador, no un documento (iCloud, OneDrive, Google Drive y Dropbox en Mac/Linux lo dejan así).
-// En Windows no se salta sin más: allí lo que da 0 bloques puede ser también un fichero diminuto
-// guardado dentro de la tabla de NTFS, y OneDrive deja leer el marcador mientras lo baja. Allí
-// se trae antes de leerlo (`necesitaTraerse` y nube.traer, en indexFile).
-export function esMarcadorDeNube(stat, plataforma = process.platform) {
-  if (plataforma === 'win32') return false;
-  return Number(stat?.size) > 0 && stat?.blocks === 0;
-}
-
-// Windows: fichero que puede estar «solo en la nube» (OneDrive/SharePoint bajo demanda). libuv
-// da en `blocks` el tamaño asignado en disco, y un marcador de OneDrive no tiene nada asignado
-// (el Explorador: «Tamaño en disco: 0 bytes»). Leerlo en síncrono, como hace el extractor,
-// dejaba RobinSearch sin contestar a Claude mientras OneDrive lo bajaba (Eduardo, 28-oct-2026).
-export function necesitaTraerse(stat, plataforma = process.platform) {
-  return plataforma === 'win32' && Number(stat?.size) > 0 && stat?.blocks === 0;
-}
+export { esMarcadorDeNube, necesitaTraerse } from './nube.js';
 
 // Errores que NO son un fallo de RobinSearch sino del fichero o de la nube del abogado. No
 // disparan aviso técnico (bootstrap.js filtra por estos prefijos), pero sí se cuentan y se
@@ -276,7 +253,7 @@ function anotarFormatoFuera(cuenta, full) {
 // memoria agotada, un comprimido o un PDF que revienta—, la marca sobrevive y el siguiente
 // arranque sabe qué fichero fue. Hasta la 1.4.4 ese fichero tumbaba RobinSearch en CADA
 // arranque, para siempre, y nadie sabía cuál era.
-export async function indexFile(absPath, { force = false, paralelo = false } = {}) {
+export async function indexFile(absPath, { force = false, paralelo = false, desdeNube = false } = {}) {
   if (esCarpetaDeEscritos(absPath)) return { ruta: path.basename(absPath), estado: 'omitido', motivo: 'carpeta_de_escritos' };
   const abs = path.resolve(absPath);
   // Nada entra en el índice si no cuelga de una carpeta configurada AHORA. Un indexado que ya
@@ -289,31 +266,50 @@ export async function indexFile(absPath, { force = false, paralelo = false } = {
   try {
     stat = fs.statSync(rutaReal);
   } catch {
-    return indexFileSinMarca(abs, { force });
+    return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'no_existe' };
   }
-  if (!force && !(await registry.isStale(abs, stat, rutaReal))) {
+  const entry = registry.get(abs);
+  const legado = entry && (!entry.rutaReal || entry.verificacionLegada);
+  const pendienteNube = legado && (desdeNube || nube.estaPendiente(abs));
+  force ||= desdeNube && !legado;
+  let vigencia = registry.estadoEnRegistro(abs, stat, rutaReal);
+  if (!force && !pendienteNube && vigencia === 'vigente') {
     return { ruta: logicalPath(abs), estado: 'sin_cambios' };
   }
-  // Fichero de la nube sin descargar: ni se abre. Abrirlo cuesta un timeout de minutos y acaba
-  // en «error de indexado» sin que haya nada que arreglar (correo de Eduardo, 19-sep-2026).
-  if (esMarcadorDeNube(stat)) {
-    // Apuntado, no olvidado: se pide la descarga y se vuelve a mirar hasta que esté (nube.js).
+
+  const porDescargar = () => {
     nube.apuntar(abs, 'sin_descargar');
     return { ruta: logicalPath(abs), estado: 'no_descargado' };
-  }
-  if (necesitaTraerse(stat)) {
-    const traido = await nube.traer(abs);
-    if (traido.estado === 'tarde' || traido.estado === 'nube') {
-      nube.apuntar(abs, 'sin_descargar');
-      return { ruta: logicalPath(abs), estado: 'no_descargado' };
-    }
+  };
+  // La revisión de pendientes solicita la descarga de los marcadores. El barrido continúa.
+  if (nube.esMarcadorDeNube(stat) || (legado && nube.sinBloques(stat))) return porDescargar();
+  if (pendienteNube || nube.necesitaTraerse(stat)) {
+    const traido = await nube.traer(rutaReal);
+    if (traido.estado === 'tarde' || traido.estado === 'nube' ||
+        (pendienteNube && traido.estado !== 'ok')) return porDescargar();
     if (traido.estado === 'ok') {
-      try {
-        stat = fs.statSync(abs);
-      } catch {
-        /* se ha ido mientras bajaba: el camino normal lo trata como desaparecido */
+      if (destinoDelExpedienteEnDisco(abs) !== rutaReal) {
+        return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'fuera_de_expediente' };
       }
+      try {
+        stat = fs.statSync(rutaReal);
+      } catch {
+        return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'no_existe' };
+      }
+      if (legado && nube.sinBloques(stat)) return porDescargar();
+      vigencia = registry.estadoEnRegistro(abs, stat, rutaReal);
+    } else if (vigencia === 'verificar') return porDescargar();
+  }
+  if (!force && (vigencia === 'verificar' || (pendienteNube && vigencia === 'vigente'))) {
+    const coincide = await registry.verificarRutaRealLegada(abs, registry.get(abs), stat);
+    if (coincide === null) return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'huella_pendiente' };
+    if (coincide) {
+      nube.olvidar(abs);
+      return { ruta: logicalPath(abs), estado: 'sin_cambios' };
     }
+  } else if (!force && vigencia === 'vigente') {
+    nube.olvidar(abs);
+    return { ruta: logicalPath(abs), estado: 'sin_cambios' };
   }
   const ext = path.extname(abs).toLowerCase();
   const apartado = cuarentena.estaApartado(abs, stat);
@@ -336,10 +332,10 @@ export async function indexFile(absPath, { force = false, paralelo = false } = {
   // En paralelo, la marca cubre solo la LECTURA (que va de una en una, ver `leerEnSerie`): es lo
   // que puede tumbar el proceso por un fichero concreto. Los vectores se calculan en los hilos de
   // embedding, fuera del hilo principal: si uno muere, el pool repite su lote y lo repone.
-  if (paralelo) return indexFileSinMarca(abs, { force, marca });
+  if (paralelo) return indexFileSinMarca(abs, { force, marca, rutaReal, stat });
   marcarLectura(marca);
   try {
-    return await indexFileSinMarca(abs, { force });
+    return await indexFileSinMarca(abs, { force, rutaReal, stat });
   } finally {
     diagnostico.finFase();
   }
@@ -397,7 +393,7 @@ async function origenConHuella(huella, abs) {
   // Primero el propio fichero (misma ruta, otra fecha), después cualquier otra copia.
   const candidatos = registry.conHuella(huella).sort((x, y) => (y[0] === abs) - (x[0] === abs));
   for (const [absOrigen, e] of candidatos) {
-    if (!e?.docId || (!e.rutaReal && !(await registry.statDeOrigenLegado(absOrigen, e)))) continue;
+    if (!e?.docId || (!e.rutaReal && !(await registry.statDeOrigenLegado(absOrigen, e, { verificar: true })))) continue;
     if (e.numChunks > 0) {
       const cab = store.cabecera(e.docId);
       if (cab && cab.n === e.numChunks) return { abs: absOrigen, entrada: e };
@@ -408,21 +404,11 @@ async function origenConHuella(huella, abs) {
   return null;
 }
 
-async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) {
-  const abs = path.resolve(absPath);
+async function indexFileSinMarca(abs, { force, marca = null, rutaReal, stat }) {
   const rutaLogica = logicalPath(abs);
   const root = rootForPath(abs);
-  const rutaReal = destinoDelExpedienteEnDisco(abs);
-  if (!rutaReal) return { ruta: rutaLogica, estado: 'omitido', motivo: 'fuera_de_expediente' };
-  let stat;
-  try {
-    stat = fs.statSync(rutaReal);
-  } catch {
-    return { ruta: rutaLogica, estado: 'omitido', motivo: 'no_existe' };
-  }
-
-  if (!force && !(await registry.isStale(abs, stat, rutaReal))) {
-    return { ruta: rutaLogica, estado: 'sin_cambios' };
+  if (!root || destinoDelExpedienteEnDisco(abs) !== rutaReal) {
+    return { ruta: rutaLogica, estado: 'omitido', motivo: 'fuera_de_expediente' };
   }
 
   // El docId que ya tenía (si la clave del registro se reescribió con otra caja, conserva el suyo:
@@ -662,8 +648,10 @@ async function planificar(files, force = false) {
     try {
       const rutaReal = fs.realpathSync.native(abs);
       const st = fs.statSync(rutaReal);
-      const pendiente = force || (await registry.isStale(abs, st, rutaReal));
-      stat = { size: st.size, mtimeMs: st.mtimeMs, pendiente };
+      const estado = registry.estadoEnRegistro(abs, st, rutaReal);
+      const verificar = !force && estado === 'verificar';
+      const pendiente = force || estado !== 'vigente';
+      stat = { size: st.size, mtimeMs: st.mtimeMs, pendiente, verificar };
       if (pendiente) {
         bytesPendientes += st.size;
         const ext = path.extname(abs).toLowerCase();
@@ -678,7 +666,9 @@ async function planificar(files, force = false) {
       t = Date.now();
     }
   }
-  orden.sort((a, b) => a.prioridad - b.prioridad || (b.stat?.mtimeMs ?? 0) - (a.stat?.mtimeMs ?? 0));
+  // El trabajo nuevo avanza antes de las verificaciones legadas, incluso sin hilos de embedding.
+  orden.sort((a, b) => Number(Boolean(a.stat?.verificar)) - Number(Boolean(b.stat?.verificar)) ||
+    a.prioridad - b.prioridad || (b.stat?.mtimeMs ?? 0) - (a.stat?.mtimeMs ?? 0));
   return { orden, bytesPendientes, pendientesPorExt };
 }
 
@@ -944,8 +934,10 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
         resumen.fragmentosNuevos += r.chunks || 0;
         nube.olvidar(abs);
         noLegibles.olvidar(abs);
-      } else if (r.estado === 'sin_cambios') resumen.sinCambios += 1;
-      else if (r.estado === 'sin_ocr') resumen.sinOcr += 1;
+      } else if (r.estado === 'sin_cambios') {
+        resumen.sinCambios += 1;
+        if (stat?.verificar) resumen.a_indexar -= 1;
+      } else if (r.estado === 'sin_ocr') resumen.sinOcr += 1;
       else if (r.estado === 'apartado') resumen.apartados += 1;
       else if (r.estado === 'no_descargado') {
         (resumen.no_indexables ??= nuevaCuentaRecorrido()).no_descargados += 1;
@@ -1074,7 +1066,7 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
     for (const { abs, stat } of orden) {
       // Con hilos de embedding, varios documentos a la vez; pero sin acumular más trabajo del que
       // los hilos pueden despachar (memoria acotada: textos y vectores esperando).
-      while (enVuelo.size && hayQueEsperar(enVuelo.size)) await Promise.race(enVuelo);
+      while (enVuelo.size && (stat?.verificar || hayQueEsperar(enVuelo.size))) await Promise.race(enVuelo);
       // Otra instancia se quedó con el índice mientras esta estaba parada: se corta aquí, sin
       // una escritura más (escritor.js).
       if (!escritor.soyEscritor()) throw errorSinCerrojo();

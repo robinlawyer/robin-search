@@ -85,6 +85,16 @@ export function sinBloques(st, plataforma = process.platform) {
   return plataforma !== 'win32' || Number(st.size) >= MIN_MARCADOR_WIN;
 }
 
+export function esMarcadorDeNube(stat, plataforma = process.platform) {
+  return plataforma !== 'win32' && sinBloques(stat, plataforma);
+}
+
+// Los archivos pequeños de NTFS también pueden tener cero bloques. En Windows se
+// usa la descarga con plazo antes de leer cualquiera de los dos casos.
+export function necesitaTraerse(stat, plataforma = process.platform) {
+  return plataforma === 'win32' && Number(stat?.size) > 0 && stat?.blocks === 0;
+}
+
 // ¿Tiene ya contenido? 'si' | 'no' | 'desaparecido'
 export function estadoEnDisco(ruta, plataforma = process.platform) {
   let st;
@@ -249,6 +259,11 @@ export function apuntar(ruta, motivo = 'sin_descargar') {
   return e;
 }
 
+export function estaPendiente(ruta) {
+  cargar();
+  return _pend.has(clave(ruta));
+}
+
 export function olvidar(ruta) {
   cargar();
   if (_pend.delete(clave(ruta))) guardar();
@@ -341,8 +356,8 @@ export async function revisar({ indexar = null, forzar = false } = {}) {
     if (estado === 'si') {
       const ceros = await contenidoACeros(e.ruta);
       if (ceros === false) {
-        _pend.delete(k);
-        listos.push(e.ruta);
+        e.proximo = ahora + ESPERAS_MS[0];
+        listos.push([k, e]);
         continue;
       }
       if (ceros === null) {
@@ -383,15 +398,16 @@ export async function revisar({ indexar = null, forzar = false } = {}) {
   guardar();
   if (listos.length) {
     log.info('Documentos que ya se han descargado de la nube: se indexan', { n: listos.length });
-    if (indexar) {
-      for (const r of listos) {
-        try {
-          await indexar(r);
-        } catch (err) {
-          log.warn('No se pudo indexar un documento recién descargado', { err: String(err?.message ?? err) });
-        }
+    for (const [k, e] of listos) {
+      if (_pend.get(k) !== e) continue;
+      try {
+        const r = await indexar?.(e.ruta);
+        if (r?.estado !== 'no_descargado' && r?.motivo !== 'huella_pendiente' && _pend.get(k) === e) _pend.delete(k);
+      } catch (err) {
+        log.warn('No se pudo indexar un documento recién descargado', { err: String(err?.message ?? err) });
       }
     }
+    guardar();
   }
   if (vacios.length) {
     log.info('Documentos que llevan un día sin contenido: se dan por vacíos', { n: vacios.length });
@@ -429,6 +445,6 @@ export function _limpiarParaPrueba() {
 }
 
 export default {
-  apuntar, olvidar, lista, cuantos, cuantosACeros, dadoPorVacio, revisar, arrancar, parar, estadoEnDisco, sinBloques, traer,
+  apuntar, olvidar, lista, cuantos, cuantosACeros, dadoPorVacio, revisar, arrancar, parar, estadoEnDisco, sinBloques, esMarcadorDeNube, necesitaTraerse, estaPendiente, traer,
   esErrorDeNube, descargasEnCurso, _limpiarParaPrueba,
 };
