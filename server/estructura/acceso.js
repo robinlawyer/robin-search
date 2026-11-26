@@ -28,7 +28,7 @@ export async function documentoDelExpediente(args) {
   }
   // Borrado del disco y aún sin retirar del índice: no se sirve (search/en-disco.js), mirado
   // después de leer el índice.
-  if (await retiradoDelDisco(docId, chunks[0])) {
+  if (await retiradoDelDisco(docId, chunks[0], expediente)) {
     return { ok: false, error: AVISO_RETIRADO, extra: { doc_id: docId, retirado_del_disco: true } };
   }
   if (chunks.length === 0) {

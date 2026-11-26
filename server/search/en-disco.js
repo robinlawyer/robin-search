@@ -10,7 +10,7 @@
 //
 // Se comprueba también el destino real del fichero, incluidas las entradas antiguas del índice.
 
-import { archivoDelExpedienteEnDisco } from '../aislamiento-disco.js';
+import { archivoDelExpedienteEnDisco, resolverCarpetasEnDisco } from '../aislamiento-disco.js';
 import { logicalPath, expedienteForLogicalPath } from '../config.js';
 import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
@@ -39,19 +39,29 @@ export function rutaEnDisco(docId, meta = null) {
   }
 }
 
-export async function retiradoDelDisco(docId, meta = null) {
+function raicesDelAmbito(expediente) {
+  if (!expediente) return null;
+  return resolverCarpetasEnDisco(expedientes.normalizarSeleccion(expediente)
+    .map(expedientes.rutaAbsoluta).filter(Boolean));
+}
+
+export async function retiradoDelDisco(docId, meta = null, expediente = null) {
+  return comprobarRetirada(docId, meta, raicesDelAmbito(expediente));
+}
+
+async function comprobarRetirada(docId, meta, carpetasReales) {
   if (!docId) return false;
   const abs = rutaEnDisco(docId, meta);
-  if (!abs) return Boolean(meta?.rutaRelativa ?? meta?.ruta_relativa);
+  if (!abs) return Boolean(carpetasReales || meta?.rutaRelativa || meta?.ruta_relativa);
   const logica = meta?.rutaRelativa ?? meta?.ruta_relativa ?? registry.porDocId(docId)?.rutaRelativa;
   if (logica && expedienteForLogicalPath(logica).normalize('NFC') !==
       expedienteForLogicalPath(logicalPath(abs)).normalize('NFC')) return true;
-  return !(await archivoDelExpedienteEnDisco(abs));
+  return !(await archivoDelExpedienteEnDisco(abs, carpetasReales));
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como
 // mucho EN_PARALELO a la vez. `metaDe(item)` da los metadatos para la ruta lógica de respaldo.
-export async function soloEnDisco(items, clave = 'doc_id', metaDe = (it) => it?.metadata ?? it) {
+export async function soloEnDisco(items, clave = 'doc_id', metaDe = (it) => it?.metadata ?? it, expediente = null) {
   const porDoc = new Map();
   for (const it of items) {
     const id = it?.[clave];
@@ -59,9 +69,10 @@ export async function soloEnDisco(items, clave = 'doc_id', metaDe = (it) => it?.
   }
   const fuera = new Set();
   const ids = [...porDoc.keys()];
+  const carpetasReales = ids.length ? raicesDelAmbito(expediente) : null;
   for (let i = 0; i < ids.length; i += EN_PARALELO) {
     const tramo = ids.slice(i, i + EN_PARALELO);
-    const r = await Promise.all(tramo.map((id) => retiradoDelDisco(id, porDoc.get(id))));
+    const r = await Promise.all(tramo.map((id) => comprobarRetirada(id, porDoc.get(id), carpetasReales)));
     tramo.forEach((id, k) => r[k] && fuera.add(id));
   }
   const out = items.filter((it) => !fuera.has(it?.[clave]));

@@ -16,7 +16,7 @@ import { ok, fail } from './util.js';
 import { config } from '../config.js';
 import * as expedientes from '../expedientes.js';
 import { fijarSeleccion } from '../seleccion.js';
-import { elegirCarpetas, admiteVarias } from '../dialogo-carpeta.js';
+import { elegirCarpetas } from '../dialogo-carpeta.js';
 import { ensureAuthorized, authPromptResult } from '../auth/oauth.js';
 
 const ESPERA_DIALOGO_MS = Number(process.env.ROBIN_ESPERA_DIALOGO_MS) || 45000;
@@ -36,7 +36,7 @@ export const definition = {
     'un nombre: al empezar una conversación nueva sobre sus documentos o cuando diga «Hola Robin» ' +
     'ya configurado. Avísale ANTES en una frase («te abro la ventana para que elijas la carpeta»). ' +
     'Acepta carpetas de expediente vigiladas y sus subcarpetas. Con "varias": true puede ' +
-    'elegir varias carpetas a la vez (en Windows, de una en una con "anadir": true y "seleccion_base"). Si devuelve ' +
+    'elegir varias carpetas a la vez (en Windows y con KDialog, de una en una con "anadir": true y "seleccion_base"). Si devuelve ' +
     '"pendiente", vuelve a llamarla con el mismo "apertura_id" para recoger la elección. Si la ' +
     'ventana se cierra, ofrece estado_servidor con listar_expedientes: true si el abogado pide ver las opciones.',
   inputSchema: {
@@ -92,7 +92,7 @@ function abrir(opciones) {
   ficha.promesa = elegirCarpetas({
     inicial: carpetaInicial(),
     titulo: opciones.varias ? 'RobinSearch — elige las carpetas de los expedientes' : 'RobinSearch — elige la carpeta del expediente',
-    varias: opciones.varias && admiteVarias(),
+    varias: opciones.varias,
   }).catch((err) => ({ estado: 'error', detalle: String(err) })).finally(() => {
     enCurso = null;
     ficha.hasta = Date.now() + CADUCIDAD_ELECCION_MS;
@@ -147,8 +147,8 @@ async function aplicar(resultado, opciones) {
 
   const respuesta = { ...f.respuesta };
   respuesta.nota_subcarpeta = 'Se han fijado las carpetas exactas elegidas.';
-  if (opciones.varias && !admiteVarias()) {
-    respuesta.nota_varias = 'En Windows la ventana elige una carpeta cada vez: para sumar otra, vuelve a llamar con "anadir": true y "seleccion_base" igual a "expediente_activo".';
+  if (opciones.varias && resultado.admiteVarias === false) {
+    respuesta.nota_varias = 'Esta ventana elige una carpeta cada vez: para sumar otra, vuelve a llamar con "anadir": true y "seleccion_base" igual a "expediente_activo".';
   }
   return ok(respuesta);
 }

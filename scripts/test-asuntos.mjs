@@ -107,7 +107,7 @@ async function main(){
   const listado = await s.call('listar_documentos_indexados');
   check('el inventario solo devuelve las cuatro piezas de las dos subcarpetas', listado.data.total===4 && !listado.raw.includes('Otro - Cliente'));
   const explicito = await s.call('buscar_documentos',{query:'despido',expediente:F('Otro - Cliente')});
-  check('el expediente explícito de otro chat prevalece', !explicito.isError && explicito.raw.includes('SECRETO-OTRO'));
+  check('un expediente explícito sin selección reciente queda fuera del asunto', explicito.isError && !explicito.raw.includes('SECRETO-OTRO'));
   const catalogo = await s.call('estado_servidor',{listar_expedientes:true});
   check('ni el catálogo expreso sale del asunto',catalogo.data.expedientes_detectados.length===2 && !catalogo.raw.includes('Otro - Cliente'));
   const desconocido = await s.call('buscar_documentos',{query:'despido',expediente:'Otro - Client'});
@@ -147,14 +147,27 @@ async function main(){
   const pl=r.data.asunto?.plazos||[];
   check('un plazo calculado es firme y el que no, no',pl[0]?.firme===true&&pl[1]?.firme===false&&/no firme/i.test(pl[1]?.aviso||''));
 
-  // Resolver la puerta exige la decisión del abogado.
-  r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:2});
+  // Resolver la puerta exige la decisión del abogado para la fase y revisión que vio.
+  const puertaVista = (a) => ({ fase_origen:a.fase_director.numero, puerta_id:a.puerta_id });
+  const puertaInicial = puertaVista(r.data.asunto);
+  const avance = {accion:'resolver_puerta',fase_siguiente:2};
+  r=await s.call('ficha_asunto',{...avance,...puertaInicial});
   check('resolver una puerta sin decisión se rechaza',r.isError&&/decision/i.test(r.raw));
-  for (const params of [{fase_siguiente:3},{fase_siguiente:1},{fase_siguiente:0},{fase_siguiente:2,puerta:'Otra puerta'}]) {
-    const invalida=await s.call('ficha_asunto',{accion:'resolver_puerta',decision:'Sí',...params});
+  for (const contexto of [{fase_origen:1},{puerta_id:puertaInicial.puerta_id}]) {
+    const incompleta=await s.call('ficha_asunto',{...avance,decision:'Sí',...contexto});
+    check('exige fase de origen e identificador de puerta',incompleta.isError && /fase_origen/.test(incompleta.raw));
+  }
+  for (const params of [{fase_siguiente:3},{fase_siguiente:1},{fase_siguiente:0},{puerta:'Otra puerta'},{fase_origen:2}]) {
+    const invalida=await s.call('ficha_asunto',{...avance,decision:'Sí',...puertaInicial,...params});
     check('la transición inválida o puerta ajena se rechaza',invalida.isError,JSON.stringify(params));
   }
-  r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:2,decision:'1. Sí, son esos los datos',prompts_abogado:1,correccion:false});
+  const preguntaInicial=(await s.call('ficha_asunto',{accion:'leer'})).data.asunto.puerta_pendiente;
+  await s.call('ficha_asunto',{accion:'actualizar',puerta_pendiente:'Otra pregunta'});
+  const restaurada=await s.call('ficha_asunto',{accion:'actualizar',puerta_pendiente:preguntaInicial});
+  const atrasada=await s.call('ficha_asunto',{...avance,...puertaInicial,decision:'Sí'});
+  check('una respuesta atrasada falla incluso si se restauró el mismo texto',
+    atrasada.isError && /ha cambiado/.test(atrasada.raw) && restaurada.data.asunto.puerta_id!==puertaInicial.puerta_id);
+  r=await s.call('ficha_asunto',{...avance,...puertaVista(restaurada.data.asunto),decision:'1. Sí, son esos los datos',prompts_abogado:1,correccion:false});
   check('con la decisión pasa a la fase 2 y queda registrada',!r.isError&&r.data.asunto.fase_director.numero===2&&r.data.decision_registrada.decision==='1. Sí, son esos los datos');
   check('y guarda la medida de prompts del abogado',r.data.decision_registrada.prompts_abogado===1&&r.data.asunto.metricas.prompts_abogado===1);
   check('la decisión anota de qué fase y puerta venía',r.data.decision_registrada.fase===1&&/objetivo/i.test(r.data.decision_registrada.puerta));
@@ -176,8 +189,16 @@ async function main(){
 
 
   // Reabrir un paso (paso 8): queda como cambio detectado.
-  r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:1,decision:'Sí, reábrelo',motivo_reapertura:'Nueva carpeta del procedimiento'});
+  const reapertura={accion:'resolver_puerta',...puertaVista(r.data.asunto),fase_siguiente:1,
+    decision:'Sí, reábrelo',motivo_reapertura:'Nueva carpeta del procedimiento'};
+  r=await s.call('ficha_asunto',reapertura);
   check('una fase menor reabre y deja constancia del paso reabierto',!r.isError&&r.data.asunto.cambios_detectados.at(-1).paso_reabierto===1);
+
+  const fase2=await s.call('ficha_asunto',{...avance,...puertaVista(r.data.asunto),decision:'Sí, seguimos'});
+  const reabreAtrasada=await s.call('ficha_asunto',reapertura);
+  check('una decisión de reapertura atrasada falla al volver a entrar en la misma fase',
+    !fase2.isError && reabreAtrasada.isError && /ha cambiado/.test(reabreAtrasada.raw));
+  await s.call('ficha_asunto',{...reapertura,...puertaVista(fase2.data.asunto)});
 
   // Espejo legible.
   const esp=path.join(DATOS,'asuntos',id);
@@ -240,7 +261,18 @@ async function main(){
     fs.readFileSync(r.data.ruta).equals(fs.readFileSync(docx.data.ruta)) && r.data.asunto.decisiones.at(-1).sha256===createHash('sha256').update(bytes).digest('hex'));
   check('copiar dos veces no sobrescribe',(await s.call('ficha_asunto',{...copia,decision:'Sí'})).isError);
   if (!r.isError) fs.unlinkSync(r.data.ruta);
-  const decisionesAntesDeReinicio = r.data.asunto?.decisiones.length;
+  const restantes=r.data.asunto.escritos.filter(e=>e.titulo!==titulo);
+  const retirada=await s.call('ficha_asunto',{accion:'actualizar',escritos:restantes});
+  check('retirar el escrito revoca el permiso sin borrar el DOCX',
+    !retirada.isError && fs.existsSync(docx.data.ruta) &&
+    retirada.data.asunto.versiones_guardadas.filter(e=>e.titulo===titulo).every(e=>!e.validacion));
+  const copiaRetirada=await s.call('ficha_asunto',{...copia,decision:'Sí'});
+  check('no se copia un escrito retirado aunque se confirme',copiaRetirada.isError && /ya no está en la ficha/.test(copiaRetirada.raw));
+  const reincorporada=await s.call('ficha_asunto',{accion:'actualizar',escritos:[...restantes,{titulo,version:3,estado:'borrador'}]});
+  const copiaReincorporada=await s.call('ficha_asunto',{...copia,decision:'Sí'});
+  check('reincorporar un borrador no recupera la autorización histórica de v1',
+    !reincorporada.isError && copiaReincorporada.isError && /debe estar validada/.test(copiaReincorporada.raw));
+  const decisionesAntesDeReinicio = reincorporada.data.asunto?.decisiones.length;
 
   // Un segundo asunto: solo uno activo.
   r=await s.call('ficha_asunto',{accion:'crear',nombre:'Otro — despido',carpetas_expediente:F('Otro - Cliente'),orden:'laboral'});

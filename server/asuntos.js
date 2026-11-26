@@ -25,7 +25,7 @@
 // y, para que el abogado lo pueda leer sin Claude, en <dataDir>/asuntos/<id>/ficha.md y
 // decisiones.md. Nada de esto sale del ordenador.
 
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { config, ensureDataDirs } from './config.js';
@@ -119,6 +119,9 @@ function conAlmacen(fn) {
 const DEDUCCION = 'Deducción de Robin, sin confirmar por el abogado';
 
 const huellaDocx = (contenido) => createHash('sha256').update(contenido).digest('hex');
+// Las fichas anteriores reciben un identificador estable hasta el primer cambio de puerta.
+const idPuerta = (a) => a.puerta_id ?? createHash('sha256')
+  .update(JSON.stringify([a.asunto_id, a.creado_en, a.fase_director, a.puerta_pendiente])).digest('hex');
 const mismoId = (a, b) => typeof b === 'string' && a.normalize('NFC') === b.normalize('NFC');
 
 const ahora = () => new Date().toISOString();
@@ -336,6 +339,7 @@ export function vista(a, { conDecisiones = true } = {}) {
   return {
     ...resto,
     fase_director: fase(a.fase_director),
+    puerta_id: idPuerta(a),
     ultima_indexacion: ultimaIndexacion(a.carpetas_expediente || []),
     decisiones: conDecisiones ? (a.decisiones || []).filter((d) => d.origen !== 'robin') : undefined,
     deducciones_de_robin_sin_confirmar: conDecisiones
@@ -353,6 +357,7 @@ function resumenLista(a) {
     nombre: a.nombre,
     orden: a.orden,
     fase_director: fase(a.fase_director),
+    puerta_id: idPuerta(a),
     puerta_pendiente: a.puerta_pendiente,
     carpetas_expediente: a.carpetas_expediente,
     ultima_sesion: a.ultima_sesion,
@@ -498,6 +503,7 @@ export function crear(campos) {
       carpetas_expediente: c.carpetas,
       fase_director: 1,
       puerta_pendiente: PUERTAS[1],
+      puerta_id: randomUUID(),
       plazos: base.plazos || [],
       escritos: base.escritos || [],
       riesgos_aceptados: [],
@@ -625,6 +631,17 @@ export async function actualizar(id, campos, { fijarSeleccion }) {
     if (revisiones.length && !decision) {
       throw new Error('Subir la versión exige "decision" con los cambios que pidió el abogado o la explicación de la corrección de Robin.');
     }
+    if (cambios.escritos) {
+      const titulos = new Set(cambios.escritos.map((e) => e.titulo));
+      for (const guardada of a.versiones_guardadas || []) {
+        // Al retirar un título se revocan todas sus versiones. También se limpian los
+        // permisos históricos de títulos que se retiran y reincorporan desde fichas antiguas.
+        if (!titulos.has(guardada.titulo) || !previos.has(guardada.titulo)) delete guardada.validacion;
+      }
+    }
+    if ('puerta_pendiente' in cambios && cambios.puerta_pendiente !== a.puerta_pendiente) {
+      a.puerta_id = randomUUID();
+    }
     Object.assign(a, cambios);
     if (carpetas) a.carpetas_expediente = carpetas;
     a.actualizado_en = ahora();
@@ -652,7 +669,7 @@ export async function actualizar(id, campos, { fijarSeleccion }) {
 }
 
 // La única vía para cambiar de fase: la decisión del abogado queda registrada.
-export function resolverPuerta(id, { decision, puerta, fase_siguiente, puerta_siguiente, riesgos_aceptados, motivo_reapertura, prompts_abogado, correccion, origen = 'abogado' }) {
+export function resolverPuerta(id, { decision, puerta, fase_origen, puerta_id, fase_siguiente, puerta_siguiente, riesgos_aceptados, motivo_reapertura, prompts_abogado, correccion, origen = 'abogado' }) {
   if (origen !== 'abogado') return { ok: false, error: 'Solo una decisión del abogado puede resolver la puerta.' };
   const dec = texto(decision);
   if (!dec) {
@@ -675,8 +692,12 @@ export function resolverPuerta(id, { decision, puerta, fase_siguiente, puerta_si
     const t = ahora();
     const reabre = n < a.fase_director;
     const motivo = texto(motivo_reapertura);
-    if (!a.puerta_pendiente || (puerta !== undefined && texto(puerta) !== a.puerta_pendiente)) {
-      throw new Error('La decisión debe corresponder a la puerta pendiente.');
+    if (!Number.isInteger(fase_origen) || !texto(puerta_id)) {
+      throw new Error('Indica "fase_origen" y "puerta_id" de la puerta que vio el abogado.');
+    }
+    if (!a.puerta_pendiente || fase_origen !== a.fase_director || puerta_id !== idPuerta(a) ||
+        (puerta !== undefined && texto(puerta) !== a.puerta_pendiente)) {
+      throw new Error('La fase o la puerta pendiente ha cambiado. Lee la ficha y consulta al abogado sobre la puerta actual.');
     }
     if (!reabre && n !== a.fase_director + 1) throw new Error('Solo se puede avanzar a la fase siguiente.');
     if (reabre && !motivo) throw new Error('Reabrir una fase exige "motivo_reapertura".');
@@ -704,6 +725,7 @@ export function resolverPuerta(id, { decision, puerta, fase_siguiente, puerta_si
     }
     a.fase_director = n;
     a.puerta_pendiente = texto(puerta_siguiente) || PUERTAS[n];
+    a.puerta_id = randomUUID();
     a.actualizado_en = t;
     return { tocados: [a.asunto_id], resultado: { ok: true, asunto: vista(a), decision_registrada: entrada } };
   });
@@ -738,6 +760,11 @@ export function guardarEscrito(id, { titulo, version, contenido, decision, orige
     if (!b.ok) return { guardar: false, resultado: b };
     const a = b.asunto;
     const escrito = a.escritos.find((e) => e.titulo === titulo);
+    if (!escrito) {
+      for (const guardada of a.versiones_guardadas || []) {
+        if (guardada.titulo === titulo) delete guardada.validacion;
+      }
+    }
     if (a.versiones_guardadas?.some((e) => e.titulo === titulo && e.version === version)) {
       throw new Error('Ya existe esa versión del escrito.');
     }
@@ -794,6 +821,7 @@ export function copiarAlExpediente(id, { titulo, version, carpeta_destino, decis
     const b = buscar(datos, id);
     if (!b.ok) return { guardar: false, resultado: b };
     const a = b.asunto;
+    if (!a.escritos.some((e) => e.titulo === titulo)) throw new Error('Ese escrito ya no está en la ficha.');
     const elegida = a.carpetas_expediente.find((c) => mismoId(c, carpeta_destino));
     const dir = elegida && expedientes.rutaAbsoluta(elegida);
     const comprobada = dir && expedientes.expedienteDeCarpeta(dir);

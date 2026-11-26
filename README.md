@@ -135,7 +135,8 @@ donde Claude no tiene disco propio:
   sesión anterior y devuelve los documentos nuevos, modificados y retirados; quedan además anotados
   en la ficha.
 - **La fase solo avanza con la decisión del abogado.** `resolver_puerta` es la única forma de
-  cambiar de fase (0 Entrada … 8 Cambios) y exige la decisión con sus palabras, que queda registrada
+  cambiar de fase (0 Entrada … 8 Cambios). Exige la decisión con las palabras del abogado y los
+  valores de `fase_origen` y `puerta_id` de la ficha que vio al decidir. La decisión queda registrada
   con fecha, fase y puerta. Las decisiones solo se añaden: no se pueden reescribir ni borrar. Un
   escrito no pasa a «validado» ni a «enviado» sin decisión, y un plazo sin `calculo_plazos` no se
   marca como firme. Las inferencias de Robin se anotan como deducciones pendientes de confirmar.
@@ -144,7 +145,8 @@ donde Claude no tiene disco propio:
 - **Versiones en disco.** `guardar_escrito` guarda cada borrador en DOCX en la carpeta del asunto,
   normalmente en `Documents/RobinLawyer/Asuntos`. Si esa ubicación está vigilada, usa otra fuera
   del índice. `copiar_al_expediente` copia la versión indicada a la carpeta del cliente solo con
-  la confirmación expresa del abogado para esa copia.
+  la confirmación expresa del abogado para esa copia. Retirar el escrito de la ficha revoca la
+  validación para copiar sus versiones guardadas.
 - **Legible sin Claude.** Además de `asuntos.json`, cada asunto tiene `asuntos/<id>/ficha.md` y
   `decisiones.md` en el directorio de datos de RobinSearch. La ficha no copia el contenido de los
   documentos: apunta a carpetas y guarda lo que el abogado decide.
@@ -164,7 +166,7 @@ Si el abogado tarda en elegir, la siguiente llamada recoge la elección. Si pide
 completo, se puede consultar con `estado_servidor(listar_expedientes=true)`.
 
 **Varias carpetas separadas en el mismo trabajo:** `establecer_expediente_activo` admite una lista
-(y `anadir`), y `elegir_expediente(varias=true)` deja marcar varias (en Windows, de una en una). Las
+(y `anadir`), y `elegir_expediente(varias=true)` deja marcar varias (en Windows y KDialog, de una en una con `anadir` y `seleccion_base`). Las
 búsquedas y lecturas cubren todas a la vez y cada resultado dice de cuál viene; lo que escribe o
 lleva la cuenta de UN expediente (anotar, barrido, archivar correo, cambios) pide que se diga en
 cuál.
@@ -173,7 +175,8 @@ cuál.
 conversaciones, así que el expediente activo es común a todas. Al fijarlo, la respuesta pide a
 Claude que en el resto de la conversación pase `expediente` en cada llamada. Si se han fijado
 varias selecciones recientemente, el servidor pide que cada llamada identifique su selección.
-Con subcarpetas activas, el parámetro explícito solo permite acotar esa selección.
+Con subcarpetas activas, el parámetro explícito solo permite acotar la selección activa o una
+selección reciente que no se solape con ella.
 
 ### Buscar por estructura (1.11.0)
 

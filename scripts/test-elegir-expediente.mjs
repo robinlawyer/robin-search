@@ -2,7 +2,7 @@
 // Juan, 1-oct-2026). Contra el servidor MCP real por stdio; la ventana se simula con
 // ROBIN_DIALOGO_SIMULADO=@fichero (cada apertura lee lo que «elige» el abogado).
 import { fileURLToPath } from 'node:url';
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const REPO = process.env.REPO || fileURLToPath(new URL('..', import.meta.url));
@@ -81,6 +81,20 @@ async function main(){
   r=await call('elegir_expediente');
   check('una subcarpeta del caso conserva su alcance y lo dice',
     !r.isError && r.data.expediente_activo===E('Gómez - Despido/prueba') && r.data.documentos_indexados===1 && /exactas/.test(r.data.nota_subcarpeta||''), r.raw.slice(0,200));
+
+  const prueba = E('Gómez - Despido/prueba');
+  const padre = E('Gómez - Despido');
+  fs.mkdirSync(path.join(MADRE,'Gómez - Despido','prueba-reservada'));
+  fs.mkdirSync(path.join(MADRE,'Gómez - Despido','prueba','anexos'));
+  for (const expediente of [padre, `${padre}/prueba-reservada`, [prueba, padre]]) {
+    const ampliada=await call('buscar_documentos',{query:'despido',expediente});
+    check('el expediente explícito no amplía la subcarpeta activa',
+      ampliada.isError && /No está en las carpetas seleccionadas/.test(ampliada.raw) &&
+      !ampliada.data.cambios_desde_tu_ultima_consulta, JSON.stringify(expediente));
+  }
+  const descendiente=await call('listar_documentos_indexados',{expediente:`${prueba}/anexos`});
+  check('un descendiente explícito de la carpeta elegida está permitido',
+    !descendiente.isError && descendiente.data.expediente===`${prueba}/anexos`);
 
   // --- 3. Rechazos: la carpeta madre, algo de fuera, una carpeta sin indexar ---
   const antes=(await call('estado_servidor')).data.expediente_activo;
@@ -184,6 +198,32 @@ async function main(){
   r=await call('establecer_expediente_activo',{limpiar:true});
   const sin=await call('buscar_documentos',{query:'x'});
   check('sin expediente sigue sin buscar en todos, y sugiere elegir_expediente',sin.isError && /elegir_expediente/.test(sin.raw));
+
+  if (process.platform !== 'win32') {
+    // PATH aislado: falta Zenity y el sustituto de KDialog comprueba el modo de apertura.
+    const bin=path.join(base,'bin-kdialog');
+    fs.mkdirSync(bin);
+    fs.writeFileSync(path.join(bin,'kdialog'),
+      '#!/bin/sh\n[ "$1" = --getexistingdirectory ] || exit 2\nprintf "%s\\n" "$ROBIN_PRUEBA_CARPETA"\n',
+      { mode:0o755 });
+    const kde=spawnSync(process.execPath,['--input-type=module','-e',`
+      import { handler } from './server/tools/elegir_expediente.js';
+      Object.defineProperty(process, 'platform', { value:'linux' });
+      const primera=await handler({varias:true});
+      const elegida=primera.structuredContent;
+      process.env.ROBIN_PRUEBA_CARPETA=process.env.ROBIN_PRUEBA_OTRA_CARPETA;
+      const segunda=await handler({anadir:true,seleccion_base:elegida.expediente_activo});
+      process.stdout.write(JSON.stringify([elegida,segunda.structuredContent]));
+    `],{cwd:REPO,encoding:'utf8',timeout:60000,env:{...env,PATH:bin,DISPLAY:':1',
+      ROBIN_DIALOGO_SIMULADO:'',ROBIN_DATA_DIR:path.join(base,'datos-kdialog'),
+      ROBIN_PRUEBA_CARPETA:path.join(MADRE,'Pérez - Divorcio'),
+      ROBIN_PRUEBA_OTRA_CARPETA:path.join(MADRE,'Pérez - Herencia')}});
+    const [primera,segunda]=kde.status===0 ? JSON.parse(kde.stdout) : [];
+    check('KDialog recoge una carpeta y explica cómo añadir las demás',
+      primera?.expediente_activo===dos[0] && /anadir.*seleccion_base/.test(primera.nota_varias??''), kde.stderr);
+    check('el procedimiento indicado por KDialog suma la otra carpeta',
+      JSON.stringify(segunda?.expediente_activo)===JSON.stringify(dos));
+  }
 }
 
 main().catch(e=>{console.error(e);results.push(false);}).finally(async()=>{

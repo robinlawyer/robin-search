@@ -74,7 +74,7 @@ export async function handler(args) {
     });
   }
   // Lo borrado del disco y aún sin retirar del índice no se lista (search/en-disco.js).
-  const { items: enDisco } = await soloEnDisco(documentos, 'doc_id', (d) => ({ rutaRelativa: d.ruta_relativa }));
+  const { items: enDisco } = await soloEnDisco(documentos, 'doc_id', (d) => ({ rutaRelativa: d.ruta_relativa }), expediente);
   enDisco.sort((a, b) => a.ruta_relativa.localeCompare(b.ruta_relativa));
   return ok({ expediente, total: enDisco.length, documentos: enDisco });
 }

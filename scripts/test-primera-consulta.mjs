@@ -137,7 +137,7 @@ await terminar(s.proc);
 // verdad (30 min): todo lo que sigue ocurre DENTRO de una misma sesión de consulta.
 const P='Vega - Compraventa nave';
 const DATOS2=path.join(base,'datos-juan');
-const servidor2=()=>servidor({ROBIN_DATA_DIR:DATOS2,ROBIN_PAUSA_CONSULTA_MIN:'30'});
+const servidor2=()=>servidor({ROBIN_DATA_DIR:DATOS2,ROBIN_PAUSA_CONSULTA_MIN:'30',ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN:'480'});
 s=servidor2();
 await s.rpc('initialize',{protocolVersion:'2026-07-28',capabilities:{},clientInfo:{name:'t',version:'1'}});
 await listo(s.call);
@@ -202,6 +202,43 @@ await s.rpc('initialize',{protocolVersion:'2026-07-28',capabilities:{},clientInf
 await listo(s.call);
 const jd3=await s.call('buscar_documentos',{expediente:P,query:'entrega'});
 check('(d) otro reinicio sin cambios: nada que contar', !jd3.data?.[C], JSON.stringify(jd3.data?.[C]?.recuento||null));
+// Dos llamadas solapadas desde selecciones distintas comparten el proceso y no el aviso.
+const ambitoA=`Expedientes/${P}/prueba`;
+const ambitoB='Expedientes/Ruiz - Laboral/prueba';
+const dirA=path.join(CASO,'prueba');
+const dirB=path.join(OTRO,'prueba');
+fs.mkdirSync(dirA);
+fs.mkdirSync(dirB);
+await s.call('establecer_expediente_activo',{expediente:P});
+for (const expediente of [ambitoA,ambitoB]) {
+  await s.call('establecer_expediente_activo',{expediente});
+  await s.call('buscar_documentos',{expediente,query:'documentación'});
+}
+fs.writeFileSync(path.join(dirA,'nuevo-vega.txt'),'Informe de compraventa y entrega.');
+fs.writeFileSync(path.join(dirB,'nuevo-ruiz.txt'),'Informe de despido y conciliación.');
+for (const expediente of [ambitoA,ambitoB]) {
+  await s.call('indexar_carpeta',{expediente});
+}
+// Con una subcarpeta activa, estado_servidor solo muestra sus contadores.
+for (let i=0;i<120;i++) {
+  const {data}=await s.call('estado_servidor');
+  if (data?.estado==='activo' && data.documentos_indexados===1) break;
+  await espera(250);
+}
+const [avisoA,avisoB]=await Promise.all([
+  s.call('buscar_documentos',{expediente:ambitoA,query:'informe'}),
+  s.call('buscar_documentos',{expediente:ambitoB,query:'informe'}),
+]);
+check('dos búsquedas solapadas reciben solo el aviso de cambios de su propia selección',
+  !avisoA.isError && !avisoB.isError &&
+  nom(avisoA.data?.[C]?.nuevos)===`${ambitoA}/nuevo-vega.txt` &&
+  nom(avisoB.data?.[C]?.nuevos)===`${ambitoB}/nuevo-ruiz.txt`,
+  [nom(avisoA.data?.[C]?.nuevos),nom(avisoB.data?.[C]?.nuevos)].join(' | '));
+await s.call('establecer_expediente_activo',{expediente:ambitoA});
+const padreReciente=await s.call('buscar_documentos',{expediente:P,query:'informe'});
+check('una selección padre reciente no amplía el alcance de la subcarpeta activa',
+  padreReciente.isError && !padreReciente.data?.[C]);
+
 await terminar(s.proc);
 
 // Un documento que falta en el índice pero sigue en el disco (se está reindexando, Word lo guarda

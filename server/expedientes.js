@@ -333,6 +333,16 @@ export function exigirExpediente(explicito) {
   if (pedidos.length) {
     const r = resolverVarios(pedidos);
     if (!r.ok) return r;
+    if (esSeleccionDeSubcarpetas(activos) && !r.expedientes.every((id) => enAmbito(id, activos))) {
+      // El protocolo no identifica el chat. Solo una selección reciente disjunta puede
+      // corresponder a otra conversación sin ampliar la selección activa.
+      const independiente = otrosFijadosRecientes().some((otra) => {
+        const carpetas = normalizarSeleccion(otra);
+        return carpetas.every((c) => !activos.some((a) => enAmbito(c, a) || enAmbito(a, c))) &&
+          r.expedientes.every((id) => enAmbito(id, carpetas));
+      });
+      if (!independiente) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
+    }
     return { ok: true, expediente: guardarAmbitoDeLlamada(formaPublica(r.expedientes)), expedientes: r.expedientes };
   }
 

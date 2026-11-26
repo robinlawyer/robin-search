@@ -50,7 +50,7 @@ async function textoVentana(v, expediente) {
 
   const chunks = await store.getDocChunks(v.doc_id);
   // Borrado del disco y aún sin retirar del índice: no se sirve su texto (search/en-disco.js).
-  if (await retiradoDelDisco(v.doc_id, chunks[0] ?? { rutaRelativa: v.ruta_relativa })) {
+  if (await retiradoDelDisco(v.doc_id, chunks[0] ?? { rutaRelativa: v.ruta_relativa }, expediente)) {
     return { texto: '', paginas: null, fichero: null, retirado_del_disco: true, aviso: AVISO_RETIRADO };
   }
   if (chunks.length === 0) return { texto: '', paginas: null, fichero: null };

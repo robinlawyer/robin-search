@@ -90,7 +90,7 @@ export async function handler(args) {
 
   // Borrado del disco y aún sin retirar del índice: no se sirve (search/en-disco.js). Se mira
   // DESPUÉS de leer el índice, para que tampoco salga si se borra mientras se lee.
-  if (await retiradoDelDisco(docId, chunks[0])) {
+  if (await retiradoDelDisco(docId, chunks[0], expediente)) {
     return fail(AVISO_RETIRADO, { doc_id: docId, retirado_del_disco: true });
   }
 

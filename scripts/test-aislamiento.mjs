@@ -206,6 +206,49 @@ async function main(){
     !lista.data.documentos.some(d=>d.doc_id===propio.doc_id) &&
     !busqueda.data.fragmentos.some(d=>d.doc_id===propio.doc_id));
 
+  // Se indexa el enlace desde el expediente padre. El directorio oculto no se indexa
+  // por otra ruta, así que la comprobación ejercita la entrada lógica del enlace.
+  const reservado=path.join(origen,'.reservado');
+  fs.mkdirSync(reservado);
+  fs.writeFileSync(path.join(reservado,'informe.txt'),'Informe interno con datos reservados. RESERVADO-2468.');
+  fs.mkdirSync(path.join(origen,'publico'));
+  fs.writeFileSync(path.join(origen,'publico','propio.txt'),'Informe propio y autorizado. PROPIO-1357.');
+  fs.symlinkSync(reservado,path.join(origen,'publico','enlace'),tipoEnlace);
+  await call('indexar_carpeta',{expediente:'Perez-Divorcio'});
+  const padre=await call('buscar_documentos',{...parametro,query:'Informe interno con datos reservados',n_resultados:20});
+  const enlace=padre.data.fragmentos?.find(f=>f.ruta_relativa.endsWith('/publico/enlace/informe.txt'));
+  check('el índice del padre contiene el enlace interno con su ruta lógica',enlace?.texto.includes('RESERVADO-2468'));
+  const expediente='Expedientes/Perez-Divorcio/publico';
+  await call('establecer_expediente_activo',{expediente});
+  const acotada=await call('buscar_documentos',{expediente,query:'Informe interno',n_resultados:20});
+  check('la subcarpeta sirve su propio texto y filtra el destino real de la hermana',
+    acotada.data.fragmentos?.some(f=>f.texto.includes('PROPIO-1357')) &&
+    !acotada.raw.includes('RESERVADO-2468'));
+  const enlaceComoFiltro=await call('buscar_documentos',{expediente,subcarpeta:'enlace',query:'Informe interno'});
+  check('el filtro de subcarpeta no cambia la raíz real autorizada',
+    !enlaceComoFiltro.isError && enlaceComoFiltro.data.fragmentos?.length===0);
+  const inventarioAcotado=await call('listar_documentos_indexados',{expediente});
+  check('la lista acotada omite el enlace a la hermana',
+    inventarioAcotado.data.total===1 && !inventarioAcotado.raw.includes('/enlace/'));
+  if (enlace) {
+    const {doc_id,chunk_id}=enlace;
+    for (const [herramienta, args] of [
+      ['obtener_documento',{doc_id}],
+      ['obtener_fragmento',{doc_id,chunk_id}],
+      ['indice_documento',{doc_id}],
+    ]) {
+      const r=await call(herramienta,{...args,expediente});
+      check(`${herramienta} rechaza el documento cuyo destino queda fuera de la subcarpeta`,
+        r.isError && !r.raw.includes('RESERVADO-2468'));
+    }
+  }
+
+  const dos=[expediente,'Expedientes/Perez-Divorcio/.reservado'];
+  await call('establecer_expediente_activo',{expediente:dos});
+  const ambas=await call('buscar_documentos',{expediente:dos,query:'Informe interno',n_resultados:20});
+  check('el enlace interno se admite cuando su destino también está en la selección exacta',
+    ambas.data.fragmentos?.some(f=>f.doc_id===enlace?.doc_id && f.texto.includes('RESERVADO-2468')));
+
   const fallos=results.filter(r=>!r).length;
   console.log(`\n${results.length-fallos}/${results.length} comprobaciones OK`);
   if(fallos){console.log(se.slice(-2000));process.exitCode=1;}

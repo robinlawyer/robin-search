@@ -96,10 +96,10 @@ export async function handler(args) {
   let raw = await store.query(vector, topK, filtro);
   // Lo que el abogado ha borrado del disco no se sirve aunque el vigilante no lo haya retirado aún
   // (search/en-disco.js). Si al quitarlo faltan resultados, se pide un tramo más al índice.
-  let enDisco = await soloEnDisco(raw, 'docId');
+  let enDisco = await soloEnDisco(raw, 'docId', undefined, expediente);
   if (enDisco.retirados && raw.length >= topK) {
     raw = await store.query(vector, Math.min(topK * 3, 300), filtro);
-    enDisco = await soloEnDisco(raw, 'docId');
+    enDisco = await soloEnDisco(raw, 'docId', undefined, expediente);
   }
   raw = enDisco.items;
 

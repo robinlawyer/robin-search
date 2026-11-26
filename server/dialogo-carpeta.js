@@ -120,14 +120,12 @@ async function linux({ inicial, titulo, varias }) {
   }
   const k = await ejecutar('kdialog', ['--getexistingdirectory', inicial || process.env.HOME || '/', '--title', titulo]);
   if (!k.noExiste) {
-    if (k.codigo === 0) return { estado: 'elegido', rutas: lineas(k.out) };
+    if (k.codigo === 0) return { estado: 'elegido', rutas: lineas(k.out), admiteVarias: false };
     if (k.codigo === 1) return { estado: 'cancelado' };
     return { estado: 'error', motivo: 'ventana_no_disponible', detalle: k.err.trim().slice(0, 300) };
   }
   return { estado: 'error', motivo: 'sin_programa', detalle: 'No están instalados ni zenity ni kdialog.' };
 }
-
-export const admiteVarias = () => process.platform !== 'win32';
 
 export async function elegirCarpetas({ inicial = null, titulo = 'Elige la carpeta del expediente', varias = false } = {}) {
   const sim = simulado();
@@ -135,18 +133,20 @@ export async function elegirCarpetas({ inicial = null, titulo = 'Elige la carpet
     if (sim.tarda_ms) await new Promise((r) => setTimeout(r, sim.tarda_ms));
     if (sim.cancelar) return { estado: 'cancelado' };
     if (sim.error) return { estado: 'error', motivo: 'ventana_no_disponible', detalle: sim.error };
-    return { estado: 'elegido', rutas: sim.rutas || [] };
+    return { estado: 'elegido', rutas: sim.rutas || [], admiteVarias: process.platform !== 'win32' };
   }
   const ini = inicial && fs.existsSync(inicial) ? inicial : null;
   try {
     if (process.platform === 'darwin') {
       return await mac({ inicial: ini, titulo, varias });
     }
-    if (process.platform === 'win32') return await windows({ inicial: ini, titulo });
+    if (process.platform === 'win32') {
+      return { ...(await windows({ inicial: ini, titulo })), admiteVarias: false };
+    }
     return await linux({ inicial: ini, titulo, varias });
   } catch (e) {
     return { estado: 'error', motivo: 'ventana_no_disponible', detalle: String(e?.message || e).slice(0, 300) };
   }
 }
 
-export default { elegirCarpetas, admiteVarias };
+export default { elegirCarpetas };

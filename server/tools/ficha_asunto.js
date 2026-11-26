@@ -25,7 +25,8 @@ export const definition = {
     'abiertos, el más reciente primero), "leer", "crear" (nombre + carpetas_expediente), "activar", ' +
     '"actualizar" (objetivo, posición, hito, orden, plazos, escritos, carpetas, puerta pendiente), ' +
     '"resolver_puerta" (la ÚNICA forma de cambiar de fase: exige "decision" con las palabras del ' +
-    'abogado, con origen "abogado"); "anotar_decision" muestra origen "robin" como deducción sin confirmar. usa "guardar_escrito" para guardar cada versión como DOCX como borrador, "actualizar" para validar después esa versión guardada con decisión del abogado y "copiar_al_expediente" para copiar la versión validada con su confirmación expresa. "cerrar" y ' +
+    'abogado, con origen "abogado", y "fase_origen" y "puerta_id" de la ficha que vio); ' +
+    '"anotar_decision" muestra origen "robin" como deducción sin confirmar. usa "guardar_escrito" para guardar cada versión como DOCX como borrador, "actualizar" para validar después esa versión guardada con decisión del abogado y "copiar_al_expediente" para copiar la versión validada con su confirmación expresa. "cerrar" y ' +
     '"reabrir". Nunca resuelvas una puerta por el abogado ni inventes su decisión. Todo se guarda en ' +
     'este ordenador; la ficha no copia documentos del cliente.',
   inputSchema: {
@@ -91,6 +92,8 @@ export const definition = {
         type: 'string',
         description: 'Lo que ha decidido el abogado, con SUS palabras (resolver_puerta, anotar_decision, cerrar, reabrir).',
       },
+      fase_origen: { type: 'integer', minimum: 0, maximum: 8, description: 'Obligatorio para resolver_puerta: fase_director.numero de la ficha que vio el abogado.' },
+      puerta_id: { type: 'string', description: 'Obligatorio para resolver_puerta: identificador de la puerta que vio el abogado, devuelto en la ficha.' },
       fase_siguiente: { type: 'integer', minimum: 0, maximum: 8, description: 'resolver_puerta: fase a la que pasa (actual + 1, o anterior con motivo_reapertura).' },
       puerta_siguiente: { type: 'string', description: 'resolver_puerta: la puerta de la fase siguiente, si no es la de por defecto.' },
       riesgos_aceptados: lista('resolver_puerta (pre-mortem): los riesgos que el abogado acepta.'),

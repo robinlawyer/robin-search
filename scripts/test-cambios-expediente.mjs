@@ -66,8 +66,10 @@ function servidor(extra={}){
   return {proc:c,rpc,call};
 }
 const espera=(ms)=>new Promise(r=>setTimeout(r,ms));
-async function listo(call){for(let i=0;i<180;i++){const e=await call('estado_servidor');
-  if(e.data?.ultimo_indexado&&e.data.estado!=='indexando')return e.data;await espera(1000);}
+// Con «antes», espera a que haya un indexado POSTERIOR: justo después de pedir indexar_carpeta el
+// estado aún puede no decir «indexando» y, con el equipo cargado, se miraba antes de reindexar.
+async function listo(call,antes){for(let i=0;i<180;i++){const e=await call('estado_servidor');
+  if(e.data?.ultimo_indexado&&e.data.estado!=='indexando'&&JSON.stringify(e.data.ultimo_indexado)!==JSON.stringify(antes))return e.data;await espera(1000);}
   return (await call('estado_servidor')).data;}
 
 let s=servidor();
@@ -100,8 +102,9 @@ fs.appendFileSync(path.join(CASO,'03 correo del arquitecto.txt'),
   ' ADDENDA: la licencia se concedió con condiciones. '+relleno('Condiciones del ayuntamiento.'));
 fs.rmSync(path.join(CASO,'05 acta de la junta.txt'));
 fs.writeFileSync(path.join(OTRO,'02 recurso.txt'),'SECRETO-RUIZ recurso. '+relleno('Motivos del recurso.'));
+{const antes=(await s.call('estado_servidor')).data?.ultimo_indexado;
 await s.call('indexar_carpeta',{});
-await listo(s.call);
+await listo(s.call,antes);}
 
 const d2=await s.call('cambios_expediente');
 const nom=(l)=>(l||[]).map(x=>x.ruta_relativa).join(' | ');
