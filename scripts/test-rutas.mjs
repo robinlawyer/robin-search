@@ -55,8 +55,9 @@ const net = await import(pathToFileURL(path.join(REPO,'server/net.js')).href);
   const nfd='Pe\u0301rez', nfc='P\u00e9rez';
   check('macOS: la carpeta en NFD está dentro de la configurada en NFC y con otra caja',
     m.dentroDe(`/Users/x/Expedientes/${nfd}/a.pdf`,`/users/x/expedientes/${nfc}`));
-  check('filtro de subcarpeta sin caja ni forma Unicode',
-    m.bajoPrefijoLogico(`Expedientes/${nfd}/Prueba/a.pdf`,`expedientes/${nfc.toLowerCase()}/prueba`));
+  check('autorización de subcarpeta con NFC y mayúsculas exactas',
+    m.bajoPrefijoLogico(`Expedientes/${nfd}/Prueba/a.pdf`,`Expedientes/${nfc}/Prueba`) &&
+    !m.bajoPrefijoLogico(`Expedientes/${nfd}/Prueba/a.pdf`,`Expedientes/${nfc}/prueba`));
   check('y no confunde «Pérez» con «Pérez - Divorcio»', !m.bajoPrefijoLogico(`Expedientes/${nfc} - Divorcio/a.pdf`,`Expedientes/${nfc}`));
   const l = crearRutas({ path: path.posix, plataforma: 'linux' });
   check('Linux distingue mayúsculas (dos carpetas distintas en ext4)', !l.dentroDe('/home/a/exp/x.pdf','/home/a/Exp'));

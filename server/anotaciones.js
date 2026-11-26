@@ -20,7 +20,7 @@
 // nunca en la carpeta del expediente, y no salen del ordenador (igual que el índice).
 
 import fs from 'node:fs';
-import { config, ensureDataDirs, expedienteForLogicalPath } from './config.js';
+import { config, ensureDataDirs } from './config.js';
 import { log } from './logger.js';
 import { conCerrojoDeFichero, escribirJson, leerJson } from './persistencia.js';
 import * as registry from './indexer/registry.js';
@@ -102,7 +102,7 @@ function entradasDe(expediente) {
     .entries()
     .map(([abs, e]) => ({ abs, ...e }))
     .filter((e) =>
-      expedientes.enAmbito(e.expediente || expedienteForLogicalPath(e.rutaRelativa), expediente),
+      expedientes.perteneceA(e.rutaRelativa, expediente),
     )
     .sort((a, b) => String(a.rutaRelativa).localeCompare(String(b.rutaRelativa)));
 }
@@ -303,7 +303,7 @@ export function delta(expediente, { desde = null } = {}) {
     if (hechas < totales) aMedias.push({ ...base, ventanas_revisadas: hechas, ventanas_totales: totales });
   }
   const retirados = Object.entries(docs)
-    .filter(([id]) => !vigentes.has(id))
+    .filter(([id, d]) => !vigentes.has(id) && expedientes.perteneceA(d.ruta_relativa, expediente))
     .map(([id, d]) => ({ doc_id: id, ruta_relativa: d.ruta_relativa, revisado_en: ultimaFicha(d) }));
   return {
     ok: true,

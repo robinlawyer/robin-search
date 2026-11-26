@@ -8,7 +8,7 @@ import { fijarSeleccion } from '../seleccion.js';
 import { ok, fail } from './util.js';
 import { ensureAuthorized, authPromptResult } from '../auth/oauth.js';
 
-const ACCIONES = ['listar', 'leer', 'crear', 'activar', 'actualizar', 'resolver_puerta', 'anotar_decision', 'cerrar', 'reabrir'];
+const ACCIONES = ['listar', 'leer', 'crear', 'activar', 'actualizar', 'resolver_puerta', 'anotar_decision', 'guardar_escrito', 'copiar_al_expediente', 'cerrar', 'reabrir'];
 
 const lista = (descripcion) => ({ type: 'array', items: { type: 'string' }, description: descripcion });
 
@@ -25,7 +25,7 @@ export const definition = {
     'abiertos, el más reciente primero), "leer", "crear" (nombre + carpetas_expediente), "activar", ' +
     '"actualizar" (objetivo, posición, hito, orden, plazos, escritos, carpetas, puerta pendiente), ' +
     '"resolver_puerta" (la ÚNICA forma de cambiar de fase: exige "decision" con las palabras del ' +
-    'abogado y queda registrada), "anotar_decision" (una decisión sin cambio de fase), "cerrar" y ' +
+    'abogado, con origen "abogado"); "anotar_decision" muestra origen "robin" como deducción sin confirmar. usa "guardar_escrito" para guardar cada versión como DOCX como borrador, "actualizar" para validar después esa versión guardada con decisión del abogado y "copiar_al_expediente" para copiar la versión validada con su confirmación expresa. "cerrar" y ' +
     '"reabrir". Nunca resuelvas una puerta por el abogado ni inventes su decisión. Todo se guarda en ' +
     'este ordenador; la ficha no copia documentos del cliente.',
   inputSchema: {
@@ -68,7 +68,7 @@ export const definition = {
         type: 'array',
         description:
           'Lista COMPLETA de escritos (sustituye a la anterior). Pasar uno a "validado" o "enviado" ' +
-          'exige "decision".',
+          'exige "decision" del abogado; subir una versión exige documentar la corrección, con origen "robin" si es propia.',
         items: {
           type: 'object',
           properties: {
@@ -80,16 +80,22 @@ export const definition = {
           required: ['titulo'],
         },
       },
+      origen: { type: 'string', enum: ['abogado', 'robin'], default: 'abogado',
+        description: 'Usa las palabras del abogado para una decisión y origen Robin para una deducción o corrección propia.' },
+      titulo: { type: 'string', description: 'Título del escrito que se guarda o copia.' },
+      version: { type: 'integer', minimum: 1, description: 'Versión del escrito que se guarda o copia.' },
+      contenido: { type: 'string', description: 'Texto del escrito en Markdown sencillo para guardar_escrito.' },
+      carpeta_destino: { type: 'string', description: 'Carpeta exacta del asunto confirmada para copiar_al_expediente.' },
       puerta_pendiente: { type: 'string', description: 'Qué se espera del abogado ahora.' },
       decision: {
         type: 'string',
         description: 'Lo que ha decidido el abogado, con SUS palabras (resolver_puerta, anotar_decision, cerrar, reabrir).',
       },
-      fase_siguiente: { type: 'integer', minimum: 0, maximum: 8, description: 'resolver_puerta: fase a la que pasa (menor que la actual = reabrir).' },
+      fase_siguiente: { type: 'integer', minimum: 0, maximum: 8, description: 'resolver_puerta: fase a la que pasa (actual + 1, o anterior con motivo_reapertura).' },
       puerta_siguiente: { type: 'string', description: 'resolver_puerta: la puerta de la fase siguiente, si no es la de por defecto.' },
       riesgos_aceptados: lista('resolver_puerta (pre-mortem): los riesgos que el abogado acepta.'),
       motivo_reapertura: { type: 'string', description: 'resolver_puerta al reabrir: el cambio que lo motiva.' },
-      puerta: { type: 'string', description: 'anotar_decision: a qué pregunta responde la decisión.' },
+      puerta: { type: 'string', description: 'Pregunta a la que responde anotar_decision o puerta pendiente que se confirma con resolver_puerta.' },
       prompts_abogado: {
         type: 'integer',
         minimum: 0,
@@ -157,6 +163,12 @@ export async function handler(args = {}) {
         break;
       case 'anotar_decision':
         r = asuntos.anotarDecision(args.asunto_id, args);
+        break;
+      case 'guardar_escrito':
+        r = asuntos.guardarEscrito(args.asunto_id, args);
+        break;
+      case 'copiar_al_expediente':
+        r = asuntos.copiarAlExpediente(args.asunto_id, args);
         break;
       case 'cerrar':
         r = asuntos.cerrar(args.asunto_id, { decision: args.decision, alCerrarActivo: () => expedientes.setActivo(null) });

@@ -138,10 +138,14 @@ export function crearRutas({ path: p = nodePath, plataforma = process.platform }
   // ¿La ruta lógica `ruta` es `prefijo` o cuelga de él? Filtros de subcarpeta de las tools.
   function bajoPrefijoLogico(ruta, prefijo) {
     if (!prefijo) return true;
-    const norm = (s) => claveNombre(String(s ?? '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, ''));
+    const norm = (s) => {
+      const nombre = String(s ?? '');
+      const separadores = plataforma === 'win32' ? nombre.replace(/\\/g, '/') : nombre;
+      return separadores.replace(/^\/+|\/+$/g, '').normalize('NFC');
+    };
     const r = norm(ruta);
     const f = norm(prefijo);
-    return r === f || r.startsWith(`${f}/`);
+    return !f || r === f || r.startsWith(`${f}/`);
   }
 
   return {

@@ -227,7 +227,7 @@ async function main() {
     JSON.stringify(nombres) === JSON.stringify(esperadas), nombres.join(', '));
 
   // ── Estado y versión ──
-  let est = (await call('estado_servidor')).data;
+  let est = (await call('estado_servidor',{listar_expedientes:true})).data;
   check('estado_servidor dice la versión del paquete (el fallo de Windows del 16-sep)',
     est?.version === pkg.version && est?.version === manifest.version && est?.version !== '0.0.0',
     `servidor ${est?.version} · package.json ${pkg.version} · manifest ${manifest.version}`);
@@ -239,7 +239,7 @@ async function main() {
   // ── Indexado completo (modelo + pdfjs + OCR) ──
   const tIdx = Date.now();
   for (let i = 0; i < 600; i++) {
-    est = (await call('estado_servidor')).data;
+    est = (await call('estado_servidor',{listar_expedientes:true})).data;
     if (est?.ultimo_indexado && est.estado !== 'indexando') break;
     await espera(1000);
   }

@@ -76,22 +76,11 @@ export async function handler(args) {
 
   const pedidos = expedientes.normalizarSeleccion(args?.expediente ?? []);
   if (!pedidos.length) {
-    return fail(
-      'Se requiere "expediente" (o "limpiar": true para dejar la sesión sin expediente). Si el ' +
-        'abogado no sabe el nombre, elegir_expediente le abre la ventana de carpetas.',
-      { expedientes_disponibles: expedientes.nombresConocidos() },
-    );
+    return fail('Indica "expediente", usa elegir_expediente o pasa "limpiar": true.');
   }
 
   const r = expedientes.resolverVarios(pedidos);
-  if (!r.ok) {
-    return fail(
-      r.extra?.candidatos
-        ? r.error
-        : `${r.error} Comprueba el nombre de la carpeta, o revisa las carpetas configuradas con estado_servidor.`,
-      r.extra,
-    );
-  }
+  if (!r.ok) return fail(r.error, r.extra);
 
   const f = await fijarSeleccion(r.expedientes, { anadir: args?.anadir === true });
   if (!f.ok) return fail(f.error, f.extra);

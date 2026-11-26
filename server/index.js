@@ -41,7 +41,8 @@ import siguientePorRevisar from './tools/siguiente_por_revisar.js';
 import anotar from './tools/anotar.js';
 import obtenerAnotaciones from './tools/obtener_anotaciones.js';
 import cambiosExpediente from './tools/cambios_expediente.js';
-import { HERRAMIENTAS_CONSULTA, alConsultar, expedienteDeLaLlamada } from './consultas.js';
+import { HERRAMIENTAS_CONSULTA, alConsultar } from './consultas.js';
+import { conAmbitoDeLlamada, ambitoDeLlamada } from './expedientes.js';
 import buscarCorreos from './tools/buscar_correos.js';
 import leerCorreo from './tools/leer_correo.js';
 import leerAdjunto from './tools/leer_adjunto.js';
@@ -170,7 +171,7 @@ async function main() {
     })),
   }));
 
-  server.setRequestHandler(CallToolRequestSchema, async (request) => {
+  server.setRequestHandler(CallToolRequestSchema, (request) => conAmbitoDeLlamada(async () => {
     const { name, arguments: args } = request.params;
     const tool = byName.get(name);
     if (!tool) return fail(`Herramienta desconocida: ${name}`);
@@ -192,7 +193,7 @@ async function main() {
       // abogado, para que Claude se lo diga sin que lo pregunte. 8-oct: sin depender de una pausa
       // (un chat nuevo a los diez minutos comparte este mismo proceso; ver consultas.js).
       if (HERRAMIENTAS_CONSULTA.has(name) && !res?.isError && res?.structuredContent) {
-        const cambios = alConsultar(expedienteDeLaLlamada(args));
+        const cambios = alConsultar(ambitoDeLlamada());
         if (cambios) {
           res.structuredContent = { ...res.structuredContent, cambios_desde_tu_ultima_consulta: cambios };
           res.content = [
@@ -224,7 +225,7 @@ async function main() {
       log.error('Error ejecutando herramienta', { name, err: String(err) });
       return fail(`Error ejecutando ${name}: ${err?.message ?? err}`);
     }
-  });
+  }));
 
   server.onclose = () => salirLimpio('cliente_desconectado');
   const transport = new StdioServerTransport();

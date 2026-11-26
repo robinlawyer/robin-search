@@ -12,6 +12,8 @@
 // Además: primero lo más útil (documentos de texto recientes; imágenes que piden OCR al final),
 // y un fichero con el mismo contenido que otro ya indexado reutiliza sus vectores.
 
+import { dentroDelExpedienteEnDisco } from '../aislamiento-disco.js';
+import { esCarpetaDeEscritos } from '../escritos.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
@@ -198,6 +200,13 @@ function identidadCarpeta(dir) {
 // Recorre recursivamente una carpeta y devuelve rutas absolutas de ficheros soportados.
 // Ignora directorios ocultos y el propio directorio de datos por si estuviera anidado.
 function* walk(dir, ilegibles = null, cuenta = nuevaCuentaRecorrido(), visitadas = new Set()) {
+  if (esCarpetaDeEscritos(dir)) return;
+  const anotarIlegible = (err) => {
+    if (err?.code !== 'ENOENT' && err?.code !== 'ENOTDIR') {
+      ilegibles?.push({ carpeta: dir, motivo: String(err?.code || err) });
+    }
+  };
+  if (!dentroDelExpedienteEnDisco(dir, { carpeta: true, alError: anotarIlegible })) return;
   const id = identidadCarpeta(dir);
   if (id) {
     if (visitadas.has(id)) {
@@ -224,12 +233,14 @@ function* walk(dir, ilegibles = null, cuenta = nuevaCuentaRecorrido(), visitadas
       continue;
     }
     const full = path.join(dir, entry.name);
-    if (rutas.dentroDe(full, config.dataDir)) continue;
+    if (rutas.dentroDe(full, config.dataDir) || esCarpetaDeEscritos(full)) continue;
     const tipo = tipoReal(full, entry, cuenta);
     if (tipo === 'carpeta') {
       yield* walk(full, ilegibles, cuenta, visitadas);
     } else if (tipo === 'fichero') {
-      if (isSupported(full)) yield full;
+      if (isSupported(full)) {
+        if (dentroDelExpedienteEnDisco(full, { alError: anotarIlegible })) yield full;
+      }
       else anotarFormatoFuera(cuenta, full);
     }
   }
@@ -265,11 +276,13 @@ function anotarFormatoFuera(cuenta, full) {
 // arranque sabe qué fichero fue. Hasta la 1.4.4 ese fichero tumbaba RobinSearch en CADA
 // arranque, para siempre, y nadie sabía cuál era.
 export async function indexFile(absPath, { force = false, paralelo = false } = {}) {
+  if (esCarpetaDeEscritos(absPath)) return { ruta: path.basename(absPath), estado: 'omitido', motivo: 'carpeta_de_escritos' };
   const abs = path.resolve(absPath);
   // Nada entra en el índice si no cuelga de una carpeta configurada AHORA. Un indexado que ya
   // estaba en marcha cuando el abogado quitó la carpeta (o un evento rezagado del vigilante)
   // volvería a meter documentos de un cliente que ya no se vigila.
   if (!rootForPath(abs)) return { ruta: path.basename(abs), estado: 'omitido', motivo: 'fuera_de_carpetas' };
+  if (!dentroDelExpedienteEnDisco(abs)) return { ruta: logicalPath(abs), estado: 'omitido', motivo: 'fuera_de_expediente' };
   let stat;
   try {
     stat = fs.statSync(abs);
@@ -403,6 +416,7 @@ async function indexFileSinMarca(absPath, { force = false, marca = null } = {}) 
   const abs = path.resolve(absPath);
   const rutaLogica = logicalPath(abs);
   const root = rootForPath(abs);
+  if (!dentroDelExpedienteEnDisco(abs)) return { ruta: rutaLogica, estado: 'omitido', motivo: 'fuera_de_expediente' };
   let stat;
   try {
     stat = fs.statSync(abs);

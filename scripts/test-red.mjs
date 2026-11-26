@@ -83,7 +83,7 @@ async function main(){
   c.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
 
   let est;
-  for(let i=0;i<120;i++){est=(await call('estado_servidor')).data;
+  for(let i=0;i<120;i++){est=(await call('estado_servidor',{listar_expedientes:true})).data;
     if(est.estado==='activo'&&est.documentos_indexados>=2)break; await espera(1000);}
 
   // 1) La carpeta con coma en el nombre NO se parte en dos (era el bug de ROBIN_FOLDERS).

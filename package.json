@@ -1,6 +1,6 @@
 {
   "name": "@robinlawyer/robin-search",
-  "version": "1.13.3",
+  "version": "1.14.0",
   "description": "RobinSearch — servidor MCP local que indexa los expedientes del despacho y los hace buscables semánticamente con los documentos y el índice en el ordenador del abogado: a Claude solo le llegan los fragmentos que consulta.",
   "type": "module",
   "license": "MIT",

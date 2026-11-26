@@ -8,13 +8,10 @@
 // devuelven contenido lo comprueban en el disco al servirlo, DESPUÉS de leer el índice (si se
 // borra mientras se lee, tampoco sale).
 //
-// Mismo criterio que el vigilante (watcher.existeEnDisco): solo ENOENT/ENOTDIR es «ya no está».
-// Lo que no se puede mirar (unidad de red que no contesta, permiso) NO cuenta como borrado: un fallo
-// de lectura no es un borrado (19-sep-2026, el expediente de Eduardo quedó en 43 de 1.150).
-// Asíncrono: un `stat` sobre una unidad de red lenta no bloquea al resto de peticiones ni al
-// vigilante.
+// Se comprueba también el destino real del fichero, incluidas las entradas antiguas del índice.
 
-import fs from 'node:fs';
+import { archivoDelExpedienteEnDisco } from '../aislamiento-disco.js';
+import { logicalPath, expedienteForLogicalPath } from '../config.js';
 import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
 
@@ -42,19 +39,14 @@ export function rutaEnDisco(docId, meta = null) {
   }
 }
 
-async function noEsta(abs) {
-  if (!abs) return false;
-  try {
-    await fs.promises.stat(abs);
-    return false;
-  } catch (err) {
-    return err?.code === 'ENOENT' || err?.code === 'ENOTDIR';
-  }
-}
-
 export async function retiradoDelDisco(docId, meta = null) {
   if (!docId) return false;
-  return noEsta(rutaEnDisco(docId, meta));
+  const abs = rutaEnDisco(docId, meta);
+  if (!abs) return Boolean(meta?.rutaRelativa ?? meta?.ruta_relativa);
+  const logica = meta?.rutaRelativa ?? meta?.ruta_relativa ?? registry.porDocId(docId)?.rutaRelativa;
+  if (logica && expedienteForLogicalPath(logica).normalize('NFC') !==
+      expedienteForLogicalPath(logicalPath(abs)).normalize('NFC')) return true;
+  return !(await archivoDelExpedienteEnDisco(abs));
 }
 
 // Filtra una lista de objetos con id de documento; una sola comprobación por documento y como

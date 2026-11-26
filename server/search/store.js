@@ -905,12 +905,13 @@ function borrarDoc(docId, cab = _cab?.get(docId) ?? leerCabecera(docId)) {
 
 // ── Filtros (el mismo subconjunto de operadores que se usaba con vectra) ──────────────────
 const CAMPOS_CABECERA = new Set(['docId', 'expediente', 'rutaRelativa', 'fichero', 'raiz']);
-const OPERADORES = new Set(['$eq', '$ne', '$in', '$nin']);
+const OPERADORES = new Set(['$eq', '$ne', '$in', '$nin', '$bajoPrefijos']);
 
 function cumple(valor, cond) {
   if (cond === null || typeof cond !== 'object' || Array.isArray(cond)) return valor === cond;
   for (const [op, arg] of Object.entries(cond)) {
     if (!OPERADORES.has(op)) throw new Error(`Filtro no soportado: ${op}`);
+    if (op === '$bajoPrefijos' && (!valor || !arg.some((p) => rutas.bajoPrefijoLogico(valor, p)))) return false;
     if (op === '$eq' && valor !== arg) return false;
     if (op === '$ne' && valor === arg) return false;
     if (op === '$in' && !(Array.isArray(arg) && arg.includes(valor))) return false;

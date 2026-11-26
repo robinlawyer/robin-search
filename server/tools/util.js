@@ -21,7 +21,7 @@ export function fail(mensaje, extra = {}) {
 }
 
 // Normaliza el separador de rutas para comparar prefijos de subcarpeta de forma portable.
-// Sin distinguir mayúsculas (Windows/macOS) ni forma Unicode NFC/NFD.
+// Conserva las mayúsculas y admite las formas Unicode equivalentes.
 export function matchesFolder(rutaRelativa, carpetaFiltro) {
   return rutas.bajoPrefijoLogico(rutaRelativa, carpetaFiltro);
 }

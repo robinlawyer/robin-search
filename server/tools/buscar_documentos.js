@@ -86,20 +86,13 @@ export async function handler(args) {
 
   const vector = await embedQuery(query);
 
-  // Filtro EXACTO por metadato en el índice: vectra descarta los fragmentos de otros
-  // expedientes ANTES de puntuar, así que el top-K se calcula ya dentro del expediente. Es lo
-  // que hace que el aislamiento no cueste recall (el post-filtro en memoria de la 1.2.x podía
-  // devolver menos de n resultados, o ninguno, al quedarse sin candidatos del expediente).
-  // Con varios expedientes, la subcarpeta se busca dentro de CADA uno.
-  const prefijos = subcarpeta ? expedientes.normalizarSeleccion(expediente).map((e) => `${e}/${subcarpeta}`) : null;
-  const topK = prefijos ? Math.min(n * 5, 200) : n;
-  // El ámbito es el expediente Y lo que cuelga de él (ver expedientes.enAmbito). Con igualdad
-  // estricta, un caso cuyas subcarpetas son expedientes por sí mismas devolvía solo los
-  // documentos sueltos de su raíz, sin avisar de nada.
-  const alcance = expedientes.ambito(expediente);
-  const filtro = alcance.length > 1
-    ? { expediente: { $in: alcance } }
-    : { expediente: { $eq: expediente } };
+  const seleccion = expedientes.normalizarSeleccion(expediente);
+  const prefijos = subcarpeta ? seleccion.map((id) => `${id}/${subcarpeta}`) : seleccion;
+  const topK = n;
+  // El índice limita las rutas antes de calcular los mejores fragmentos.
+  const filtro = seleccion.includes(expedientes.EXPEDIENTE_SIN_CARPETA)
+    ? { expediente: { $in: [...expedientes.ambito(expediente), ...seleccion] } }
+    : { rutaRelativa: { $bajoPrefijos: prefijos } };
   let raw = await store.query(vector, topK, filtro);
   // Lo que el abogado ha borrado del disco no se sirve aunque el vigilante no lo haya retirado aún
   // (search/en-disco.js). Si al quitarlo faltan resultados, se pide un tramo más al índice.
@@ -110,12 +103,11 @@ export async function handler(args) {
   }
   raw = enDisco.items;
 
-  // Sin distinguir mayúsculas (Windows/macOS) ni forma Unicode: Claude escribe «Pérez» en NFC y
-  // la carpeta puede estar en NFD; con comparación exacta el filtro devolvía 0 sin avisar.
-  const dentroDeSubcarpeta = (ruta) => !prefijos || prefijos.some((pr) => rutas.bajoPrefijoLogico(ruta, pr));
+  // El prefijo conserva las mayúsculas y admite NFC/NFD.
+  const dentroDeSubcarpeta = (ruta) => !subcarpeta || prefijos.some((pr) => rutas.bajoPrefijoLogico(ruta, pr));
 
   const fragmentos = raw
-    .filter((r) => dentroDeSubcarpeta(r.metadata.rutaRelativa))
+    .filter((r) => expedientes.perteneceA(r.metadata.rutaRelativa, expediente) && dentroDeSubcarpeta(r.metadata.rutaRelativa))
     .slice(0, n)
     .map((r) => ({
       doc_id: r.docId,

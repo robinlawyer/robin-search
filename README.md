@@ -138,36 +138,42 @@ donde Claude no tiene disco propio:
   cambiar de fase (0 Entrada … 8 Cambios) y exige la decisión con sus palabras, que queda registrada
   con fecha, fase y puerta. Las decisiones solo se añaden: no se pueden reescribir ni borrar. Un
   escrito no pasa a «validado» ni a «enviado» sin decisión, y un plazo sin `calculo_plazos` no se
-  marca como firme.
+  marca como firme. Las inferencias de Robin se anotan como deducciones pendientes de confirmar.
+  Subir de versión exige registrar las correcciones solicitadas y actualiza el contador de la
+  ficha. Las correcciones propias de Robin se pueden registrar con `origen: "robin"`.
+- **Versiones en disco.** `guardar_escrito` guarda cada borrador en DOCX en la carpeta del asunto,
+  normalmente en `Documents/RobinLawyer/Asuntos`. Si esa ubicación está vigilada, usa otra fuera
+  del índice. `copiar_al_expediente` copia la versión indicada a la carpeta del cliente solo con
+  la confirmación expresa del abogado para esa copia.
 - **Legible sin Claude.** Además de `asuntos.json`, cada asunto tiene `asuntos/<id>/ficha.md` y
   `decisiones.md` en el directorio de datos de RobinSearch. La ficha no copia el contenido de los
   documentos: apunta a carpetas y guarda lo que el abogado decide.
 - **Nada se queda pegado.** Como el expediente activo, el asunto activo no sobrevive a cerrar Claude:
   el siguiente «Hola Robin» propone los asuntos recientes, el último primero.
 
-### Elegir el expediente con un clic, y varios a la vez (1.12.0)
+### Elegir carpetas de trabajo con un clic
 
 `elegir_expediente` abre en el ordenador del abogado la ventana de carpetas del sistema (Finder en
 Mac, Explorador en Windows, zenity o kdialog en Linux) ya situada en su carpeta de expedientes: lo
 que elige queda como expediente activo, sin escribir ni pegar rutas. Es lo que hace «Hola Robin» en
 una conversación nueva cuando la entrevista inicial ya está hecha (propuesta de Juan, 1-oct-2026).
-Solo acepta carpetas que RobinSearch vigila **y tiene indexadas**; una subcarpeta de un caso fija el
-caso entero, y la carpeta vigilada misma no se fija sin preguntar: puede ser la de un caso con sus
-piezas en subcarpetas o la madre con todos los clientes, y desde aquí no se distingue. Si el abogado
-tarda más de lo que Claude espera, la ventana sigue abierta y la siguiente llamada recoge la
-elección. Si la ventana no se puede abrir, Claude enseña la lista y el abogado contesta con el
-número. A Claude solo vuelve el nombre del expediente, nunca la ruta de otra carpeta.
+Se puede elegir la carpeta de un expediente o cualquiera de sus subcarpetas, incluso si está
+vacía. La búsqueda y la lectura se ciñen a las carpetas exactas que se eligieron y a lo que
+cuelga de ellas. El selector rechaza las raíces vigiladas y los niveles por encima del expediente.
+Si el abogado tarda en elegir, la siguiente llamada recoge la elección. Si pide ver el catálogo
+completo, se puede consultar con `estado_servidor(listar_expedientes=true)`.
 
 **Varias carpetas separadas en el mismo trabajo:** `establecer_expediente_activo` admite una lista
 (y `anadir`), y `elegir_expediente(varias=true)` deja marcar varias (en Windows, de una en una). Las
 búsquedas y lecturas cubren todas a la vez y cada resultado dice de cuál viene; lo que escribe o
 lleva la cuenta de UN expediente (anotar, barrido, archivar correo, cambios) pide que se diga en
-cuál. Fijar una carpeta que abarca varios expedientes (la madre, por nombre) pide confirmación.
+cuál.
 
 **Conversaciones paralelas:** Claude Desktop arranca un solo RobinSearch para todas sus
 conversaciones, así que el expediente activo es común a todas. Al fijarlo, la respuesta pide a
-Claude que en el resto de la conversación pase `expediente` en cada llamada, para que elegir otro
-caso en otra conversación no cambie en silencio dónde busca esta.
+Claude que en el resto de la conversación pase `expediente` en cada llamada. Si se han fijado
+varias selecciones recientemente, el servidor pide que cada llamada identifique su selección.
+Con subcarpetas activas, el parámetro explícito solo permite acotar esa selección.
 
 ### Buscar por estructura (1.11.0)
 

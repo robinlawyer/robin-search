@@ -63,7 +63,7 @@ function arrancar(env=envBase){
     await s.rpc('initialize',{protocolVersion:'2024-11-05',capabilities:{},clientInfo:{name:'t',version:'1'}});
     c.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
     let est;
-    for(let i=0;i<150;i++){est=(await s.call('estado_servidor')).data;
+    for(let i=0;i<150;i++){est=(await s.call('estado_servidor',{listar_expedientes:true})).data;
       if(est.estado!=='indexando'&&est.ultimo_indexado&&(docs===undefined||est.documentos_indexados===docs))break;
       await espera(800);}
     return est;
@@ -73,7 +73,7 @@ function arrancar(env=envBase){
 
 // Todo lo que el servidor puede devolver de cada expediente conocido, por las vías de lectura.
 async function todoLoVisible(s){
-  const est=(await s.call('estado_servidor')).data;
+  const est=(await s.call('estado_servidor',{listar_expedientes:true})).data;
   let texto=JSON.stringify(est);
   for(const exp of est.expedientes_detectados||[]){
     texto+=(await s.call('buscar_documentos',{query:'reclamación de cantidad arrendamiento',expediente:exp,n_resultados:20})).raw;
@@ -205,7 +205,7 @@ async function main(){
       est.carpetas_vigiladas?.[0]?.ruta===MADRE || est.carpetas_vigiladas?.[0]?.ruta?.endsWith(`${path.sep}Casos`), est.carpetas_vigiladas?.[0]?.ruta);
     const otraForma=path.join(configurada,NFC.toUpperCase());
     const r=await s.call('indexar_carpeta',{path:otraForma});
-    const est2=(await s.call('estado_servidor')).data;
+    const est2=(await s.call('estado_servidor',{listar_expedientes:true})).data;
     check('indexar_carpeta con otra caja y otra forma Unicode NO duplica documentos',
       !r.isError && est2.documentos_indexados===esperados, `documentos=${est2.documentos_indexados} ${r.isError?r.raw.slice(0,200):''}`);
   }
@@ -224,7 +224,7 @@ async function main(){
   s=arrancar({...envBase,ROBIN_DATA_DIR:path.join(base,'datos-3'),ROBIN_FOLDERS:W});
   est=await s.iniciar(1);
   const hasta=async(fn,ms=40000)=>{const t0=Date.now();while(Date.now()-t0<ms){if(await fn())return true;await espera(700);}return false;};
-  const rutasIndexadas=async()=>{const e=(await s.call('estado_servidor')).data;let r=[];
+  const rutasIndexadas=async()=>{const e=(await s.call('estado_servidor',{listar_expedientes:true})).data;let r=[];
     for(const x of e.expedientes_detectados||[]){const l=await s.call('listar_documentos_indexados',{expediente:x});r=r.concat((l.data.documentos||[]).map(d=>d.ruta_relativa));}
     return r;};
   escribir(path.join(W,'Caso','nuevo.txt'),'Escrito nuevo que deja el abogado con Claude abierto. SECRETO-VIG-2.');

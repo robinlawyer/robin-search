@@ -1,7 +1,6 @@
 // La misma barrera que obtener_documento, para las herramientas de estructura: solo se sirve un
 // documento del expediente activo (o del que se pida), nunca de otro.
 
-import { expedienteForLogicalPath } from '../config.js';
 import * as store from '../search/store.js';
 import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
@@ -17,32 +16,20 @@ export async function documentoDelExpediente(args) {
   const expediente = gate.expediente;
 
   const entry = registry.porDocId(docId);
-  const expDoc = entry ? entry.expediente || expedienteForLogicalPath(entry.rutaRelativa) : null;
-  if (entry && !expedientes.enAmbito(expDoc, expediente)) {
-    return {
-      ok: false,
-      error:
-        `Ese documento pertenece a otro expediente ("${expDoc}"), no al expediente activo ` +
-        `(${expedientes.etiqueta(expediente)}). Si es lo que quieres, cambia de expediente con elegir_expediente o establecer_expediente_activo.`,
-      extra: { doc_id: docId, expediente_activo: expediente },
-    };
+  if (entry && !expedientes.perteneceA(entry.rutaRelativa, expediente)) {
+    return { ok: false, error: expedientes.FUERA_DE_SELECCION, extra: {} };
   }
 
   const chunks = await store.getDocChunks(docId);
+  if (!entry && chunks.length > 0) {
+    if (!expedientes.perteneceA(chunks[0].rutaRelativa, expediente)) {
+      return { ok: false, error: expedientes.FUERA_DE_SELECCION, extra: {} };
+    }
+  }
   // Borrado del disco y aún sin retirar del índice: no se sirve (search/en-disco.js), mirado
   // después de leer el índice.
   if (await retiradoDelDisco(docId, chunks[0])) {
     return { ok: false, error: AVISO_RETIRADO, extra: { doc_id: docId, retirado_del_disco: true } };
-  }
-  if (!entry && chunks.length > 0) {
-    const expChunk = chunks[0].expediente || expedienteForLogicalPath(chunks[0].rutaRelativa);
-    if (!expedientes.enAmbito(expChunk, expediente)) {
-      return {
-        ok: false,
-        error: `Ese documento pertenece a otro expediente ("${expChunk}"), no al expediente activo (${expedientes.etiqueta(expediente)}).`,
-        extra: { doc_id: docId, expediente_activo: expediente },
-      };
-    }
   }
   if (chunks.length === 0) {
     if (entry?.sinOcr) {
@@ -54,6 +41,7 @@ export async function documentoDelExpediente(args) {
         extra: { doc_id: docId, sin_ocr: true },
       };
     }
+    if (expedientes.esSeleccionDeSubcarpetas(expediente)) return { ok: false, error: expedientes.FUERA_DE_SELECCION, extra: {} };
     return { ok: false, error: 'Documento no encontrado o sin fragmentos indexados.', extra: { doc_id: docId } };
   }
   return { ok: true, docId, expediente, entry, chunks };

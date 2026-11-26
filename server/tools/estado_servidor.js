@@ -76,8 +76,8 @@ export const definition = {
     'puedes dar al abogado como aproximada. Incluye además el estado del MOTOR DE EMBEDDING y el resumen del último ' +
     'indexado con las causas de sus errores: si algo no se encuentra, mira eso ANTES de ' +
     'concluir que el documento no existe. Úsala para saber qué expedientes hay antes de ' +
-    'fijar uno.',
-  inputSchema: { type: 'object', properties: {} },
+    'fijar uno, con listar_expedientes: true para pedir el catálogo completo fuera de un asunto de subcarpetas.',
+  inputSchema: { type: 'object', properties: { listar_expedientes: { type: 'boolean' } } },
   annotations: {
     readOnlyHint: true,
     destructiveHint: false,
@@ -86,9 +86,16 @@ export const definition = {
   },
 };
 
-export async function handler() {
-  const { documentos, fragmentos, sinOcr } = registry.stats();
-  const catalogo = expedientes.catalogo();
+export async function handler(args = {}) {
+  const seleccion = expedientes.getActivos();
+  const acotado = expedientes.esSeleccionDeSubcarpetas(seleccion);
+  const raices = acotado
+    ? config.roots.filter((raiz) => seleccion.some((id) => expedientes.enAmbito(id, raiz.name)))
+    : config.roots;
+  const cuentas = acotado ? expedientes.contadoresAmbito(seleccion) : registry.stats();
+  const catalogo = acotado
+    ? seleccion.map((expediente) => ({ expediente, ...expedientes.contadoresAmbito(expediente) }))
+    : args.listar_expedientes === true ? expedientes.catalogo() : [];
   const respuesta = {
     estado: state.estado,
     version: VERSION,
@@ -101,7 +108,7 @@ export async function handler() {
     // Se declara dónde vive cada carpeta y si ahora mismo se puede leer: un expediente en el
     // servidor del despacho se mantiene al día por re-escaneo, no por eventos, y si la unidad
     // se desconecta el abogado tiene que poder verlo aquí y no deducirlo de un "0 resultados".
-    carpetas_vigiladas: (await Promise.all(config.roots.map(async (r) => [r, await accesible(r.path)]))).map(([r, acceso]) => {
+    carpetas_vigiladas: (await Promise.all(raices.map(async (r) => [r, await accesible(r.path)]))).map(([r, acceso]) => {
       const enRed = esRutaDeRed(r.path);
       const ok = acceso === true;
       const ficha = { nombre: r.name, ruta: r.path, ubicacion: enRed ? 'red' : 'local', accesible: ok };
@@ -130,9 +137,9 @@ export async function handler() {
     expedientes_detectados: catalogo.map((e) => e.expediente),
     expedientes: catalogo,
     expediente_activo: expedientes.getActivo(),
-    documentos_indexados: documentos,
-    fragmentos_totales: fragmentos,
-    ficheros_sin_ocr: sinOcr,
+    documentos_indexados: cuentas.documentos,
+    fragmentos_totales: cuentas.fragmentos,
+    ficheros_sin_ocr: cuentas.sinOcr ?? cuentas.sin_ocr,
     tamanyo_indice_mb: tamanyoIndiceMb(),
   };
   if (state.actualizacionDisponible) {
@@ -159,14 +166,14 @@ export async function handler() {
       `El cálculo va en un solo hilo (motivo: ${calculo.motivo}). El indexado es más lento de lo ` +
       'normal, pero termina igual y las búsquedas funcionan.';
   }
-  if (state.estado === 'indexando' && state.progreso) respuesta.progreso = state.progreso;
-  if (state.ultimoError) respuesta.ultimo_error = state.ultimoError;
+  if (!acotado && state.estado === 'indexando' && state.progreso) respuesta.progreso = state.progreso;
+  if (!acotado && state.ultimoError) respuesta.ultimo_error = state.ultimoError;
 
   // Ficheros que el indexado SE SALTA (cuarentena.js): los que hicieron caer el proceso al
   // leerlos y los que superan el tamaño máximo. Sin esto, «no lo encuentro» sobre un documento
   // apartado sería indistinguible de que no exista.
   // Solo los de carpetas vigiladas: los de una carpeta quitada no se enseñan (ni su nombre).
-  const apartados = cuarentena.lista().filter((a) => rootForPath(a.abs) && fs.existsSync(a.abs));
+  const apartados = cuarentena.lista().filter((a) => rootForPath(a.abs) && (!acotado || expedientes.perteneceA(logicalPath(a.abs), seleccion)) && fs.existsSync(a.abs));
   if (apartados.length) {
     respuesta.ficheros_apartados = apartados.map((a) => ({
       ruta: logicalPath(a.abs),
@@ -195,7 +202,7 @@ export async function handler() {
 
   // Resumen del último indexado CON sus causas de error. Un "0 documentos indexados" con 680
   // errores y un servidor en 'activo' era indistinguible de una carpeta vacía.
-  if (state.ultimoIndexado) {
+  if (!acotado && state.ultimoIndexado) {
     respuesta.ultimo_indexado = state.ultimoIndexado;
     // Carpetas configuradas que ya no existen: apartadas, dichas una vez y con lo que hay que
     // hacer. No son un fallo de RobinSearch y no dejan el servidor en error.
@@ -305,11 +312,11 @@ export async function handler() {
 
   if (!expedientes.getActivo()) {
     respuesta.aviso_expediente =
-      catalogo.length > 0
+      config.roots.length > 0
         ? 'No hay expediente activo. Fíjalo con elegir_expediente (abre la ventana de carpetas) o ' +
           'establecer_expediente_activo antes de buscar: ' +
           'las búsquedas están aisladas por expediente y no cubren todos a la vez.'
-        : 'Aún no se ha detectado ningún expediente en las carpetas vigiladas.';
+        : 'No hay carpetas vigiladas configuradas.';
   }
   return ok(respuesta);
 }

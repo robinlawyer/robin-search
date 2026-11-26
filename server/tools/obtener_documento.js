@@ -4,7 +4,6 @@
 // donde la búsqueda semántica top-K de buscar_documentos no garantiza cobertura completa.
 // Los documentos largos se devuelven por ventanas de fragmentos para no desbordar el contexto.
 
-import { expedienteForLogicalPath } from '../config.js';
 import * as store from '../search/store.js';
 import * as registry from '../indexer/registry.js';
 import { ok, fail } from './util.js';
@@ -75,35 +74,24 @@ export async function handler(args) {
   // Barrera de aislamiento: un doc_id de OTRO expediente no devuelve contenido. Sin esto,
   // bastaría arrastrar un identificador de una conversación anterior para leer entero un
   // documento del cliente equivocado.
-  const expDoc = entry ? entry.expediente || expedienteForLogicalPath(entry.rutaRelativa) : null;
-  if (entry && !expedientes.enAmbito(expDoc, expediente)) {
-    return fail(
-      `Ese documento pertenece a otro expediente ("${expDoc}"), no al expediente activo ` +
-        `(${expedientes.etiqueta(expediente)}). Si es lo que quieres, cambia de expediente con elegir_expediente o establecer_expediente_activo.`,
-      { doc_id: docId, expediente_activo: expediente },
-    );
+  if (entry && !expedientes.perteneceA(entry.rutaRelativa, expediente)) {
+    return fail(expedientes.FUERA_DE_SELECCION);
   }
 
   const chunks = await store.getDocChunks(docId);
+
+  // Documento que no está en el registro (índice heredado): se comprueba contra el metadato
+  // del propio fragmento antes de devolver nada.
+  if (!entry && chunks.length > 0) {
+    if (!expedientes.perteneceA(chunks[0].rutaRelativa, expediente)) {
+      return fail(expedientes.FUERA_DE_SELECCION);
+    }
+  }
 
   // Borrado del disco y aún sin retirar del índice: no se sirve (search/en-disco.js). Se mira
   // DESPUÉS de leer el índice, para que tampoco salga si se borra mientras se lee.
   if (await retiradoDelDisco(docId, chunks[0])) {
     return fail(AVISO_RETIRADO, { doc_id: docId, retirado_del_disco: true });
-  }
-
-  // Documento que no está en el registro (índice heredado): se comprueba contra el metadato
-  // del propio fragmento antes de devolver nada.
-  if (!entry && chunks.length > 0) {
-    const expChunk =
-      chunks[0].expediente || expedienteForLogicalPath(chunks[0].rutaRelativa);
-    if (!expedientes.enAmbito(expChunk, expediente)) {
-      return fail(
-        `Ese documento pertenece a otro expediente ("${expChunk}"), no al expediente activo ` +
-          `(${expedientes.etiqueta(expediente)}).`,
-        { doc_id: docId, expediente_activo: expediente },
-      );
-    }
   }
 
   if (chunks.length === 0) {
@@ -121,6 +109,7 @@ export async function handler(args) {
           'lo haya indexado.',
       });
     }
+    if (expedientes.esSeleccionDeSubcarpetas(expediente)) return fail(expedientes.FUERA_DE_SELECCION);
     return fail('Documento no encontrado o sin fragmentos indexados.', { doc_id: docId });
   }
 

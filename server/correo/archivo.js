@@ -111,7 +111,7 @@ function buscarPorTamanyoYHuella(dir, bytes, sha, { tope = 8000 } = {}) {
       const abs = path.join(actual, en.name);
       let st;
       try {
-        st = fs.statSync(abs);
+        st = fs.lstatSync(abs);
       } catch {
         continue;
       }
@@ -137,7 +137,7 @@ function buscarPorTamanyoYHuella(dir, bytes, sha, { tope = 8000 } = {}) {
 export function yaGuardado(sha, { expediente, carpeta, bytes } = {}) {
   for (const [abs, e] of registry.entries()) {
     if (!e?.huella || contenidoDe(e.huella) !== sha) continue;
-    if (!expedientes.enAmbito(e.expediente, expediente)) continue;
+    if (!expedientes.perteneceA(e.rutaRelativa, expediente)) continue;
     if (fs.existsSync(abs)) return { ruta: abs, donde: 'indice', rutaRelativa: e.rutaRelativa || null };
   }
   if (carpeta && Number.isFinite(bytes)) {

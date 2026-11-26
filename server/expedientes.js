@@ -7,6 +7,7 @@
 // secreto profesional (art. 21 EGAE / art. 542.3 LOPJ).
 
 import fs from 'node:fs';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import path from 'node:path';
 import {
   config,
@@ -16,6 +17,7 @@ import {
 import * as registry from './indexer/registry.js';
 import { rutas, tipoReal } from './rutas.js';
 import { state } from './state.js';
+import { dentroDelExpedienteEnDisco } from './aislamiento-disco.js';
 
 // Normaliza un nombre para comparar de forma tolerante: sin tildes, minúsculas y con
 // cualquier separador (espacio, guion, guion bajo, punto) colapsado a "-". Así el slug del
@@ -78,6 +80,7 @@ export function detectarEnDisco() {
           const tipo = tipoReal(abs, en);
           if (tipo === 'fichero') haySuelto = true;
           if (tipo !== 'carpeta' || rutas.dentroDe(abs, config.dataDir)) continue;
+          if (!en.isDirectory() && !dentroDelExpedienteEnDisco(abs, { carpeta: true })) continue;
           siguiente.push({ abs, id: `${nodo.id}/${en.name}` });
         }
         // Un fichero suelto en este nivel hace que la propia carpeta sea un expediente.
@@ -112,13 +115,30 @@ export function nombresConocidos() {
 // viene a evitar.
 export function resolver(nombre) {
   const conocidos = nombresConocidos();
-  const bruto = String(nombre ?? '').trim().replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
+  const original = String(nombre ?? '');
+  const texto = /[\/]/.test(original) || (process.platform === 'win32' && original.includes('\\'))
+    ? original : original.trim();
+  const bruto = (process.platform === 'win32' ? texto.replace(/\\/g, '/') : texto).replace(/^\/+|\/+$/g, '');
   if (!bruto) return { ok: false, motivo: 'vacio', conocidos };
 
+  const partes = bruto.split('/');
+  if (partes.some((p) => !p || p === '.' || p === '..')) return { ok: false, motivo: 'desconocido', conocidos };
+  if (partes.length > config.expedienteDepth + 1) {
+    const raiz = config.roots.find((r) => rutas.claveNombre(r.name) === rutas.claveNombre(partes[0]));
+    if (raiz) {
+      const elegido = expedienteDeCarpeta(path.join(raiz.path, ...partes.slice(1)));
+      if (elegido.ok && rutas.claveNombre(elegido.expediente) === rutas.claveNombre(bruto)) {
+        return { ...elegido, conocidos };
+      }
+    }
+    return { ok: false, motivo: 'desconocido', conocidos };
+  }
+
   const ultimo = (s) => s.split('/').pop();
+  const exacto = bruto.normalize('NFC');
   const estrategias = [
-    (c) => c === bruto,                                     // id exacto
-    (c) => c.toLowerCase() === bruto.toLowerCase(),         // id sin distinguir mayúsculas
+    (c) => c.normalize('NFC') === exacto,                  // id exacto
+    (c) => rutas.claveNombre(c) === rutas.claveNombre(bruto),         // id sin distinguir mayúsculas
     (c) => ultimo(c) === bruto,                             // nombre de la carpeta del caso
     (c) => ultimo(c).toLowerCase() === bruto.toLowerCase(),
     (c) => slug(c) === slug(bruto),                         // slug del id completo
@@ -127,9 +147,22 @@ export function resolver(nombre) {
 
   for (const test of estrategias) {
     const hits = conocidos.filter(test);
-    if (hits.length === 1) return { ok: true, expediente: hits[0], conocidos };
+    if (hits.length === 1) {
+      const id = hits[0];
+      const carpeta = rutaAbsoluta(id);
+      const real = carpeta && expedienteDeCarpeta(carpeta);
+      // Los expedientes de ficheros sueltos pueden estar por encima del depth.
+      const idReal = real?.ok ? real.expediente : real?.raiz;
+      if (idReal && rutas.claveNombre(idReal) === rutas.claveNombre(id)) {
+        return { ok: true, expediente: idReal, conocidos };
+      }
+      if (id === EXPEDIENTE_SIN_CARPETA) return { ok: true, expediente: id, conocidos };
+      return { ok: false, motivo: 'desconocido', conocidos };
+    }
     if (hits.length > 1) return { ok: false, motivo: 'ambiguo', candidatos: hits, conocidos };
   }
+  const carpeta = rutaAbsoluta(bruto);
+  if (carpeta && expedienteDeCarpeta(carpeta).motivo === 'raiz') return { ok: false, motivo: 'raiz', conocidos };
   return { ok: false, motivo: 'desconocido', conocidos };
 }
 
@@ -150,9 +183,26 @@ export function rutaAbsoluta(expedienteId) {
 // lee `expediente_activo` como texto.
 export function normalizarSeleccion(x) {
   const lista = (Array.isArray(x) ? x : [x])
-    .map((v) => (typeof v === 'string' ? v.trim() : ''))
-    .filter(Boolean);
+    .filter((v) => typeof v === 'string' && v.trim());
   return [...new Set(lista)];
+}
+
+// La notificación de cambios usa el ámbito resuelto por la herramienta, aunque otro chat
+// cambie la selección activa mientras esta espera al índice.
+const llamada = new AsyncLocalStorage();
+
+export function conAmbitoDeLlamada(fn) {
+  return llamada.run({}, fn);
+}
+
+export function ambitoDeLlamada() {
+  return llamada.getStore()?.expediente ?? null;
+}
+
+function guardarAmbitoDeLlamada(expediente) {
+  const contexto = llamada.getStore();
+  if (contexto) contexto.expediente = expediente;
+  return expediente;
 }
 
 function formaPublica(lista) {
@@ -167,6 +217,10 @@ export function etiqueta(sel) {
 
 export function getActivo() {
   return formaPublica(state.expedientesActivos);
+}
+
+export function esSeleccionDeSubcarpetas(seleccion) {
+  return normalizarSeleccion(seleccion).some((id) => id.split('/').length > config.expedienteDepth + 1);
 }
 
 export function getActivos() {
@@ -192,7 +246,7 @@ export function setActivo(expediente) {
   const activo = getActivo();
   if (activo) _fijados.set(JSON.stringify([...state.expedientesActivos].sort()), { activo, fecha: Date.now() });
   else _fijados.clear();
-  return activo;
+  return guardarAmbitoDeLlamada(activo);
 }
 
 // Se dice en la respuesta de las herramientas que fijan la selección. Claude Desktop arranca UN
@@ -204,20 +258,47 @@ export const AVISO_CONVERSACIONES =
   'elige otro, cambia también aquí. En el resto de esta conversación pasa SIEMPRE el parámetro ' +
   '"expediente" con este mismo valor en cada llamada a RobinSearch, y no confíes en el activo.';
 
+function candidatosParecidos(pedido, conocidos) {
+  const nombre = (id) => slug(id.split('/').at(-1));
+  const buscado = nombre(pedido);
+  if (!buscado) return [];
+  const trigramas = (s) => new Set(Array.from({ length: Math.max(1, s.length - 2) }, (_, i) => s.slice(i, i + 3)));
+  const buscados = trigramas(buscado);
+  return conocidos.map((id) => {
+    const candidato = nombre(id);
+    if (candidato.includes(buscado)) return { id, similitud: 1 };
+    const partes = trigramas(candidato);
+    const comunes = [...partes].filter((p) => buscados.has(p)).length;
+    return { id, similitud: 2 * comunes / (partes.size + buscados.size) };
+  }).filter((c) => c.similitud >= 0.45)
+    .sort((a, b) => b.similitud - a.similitud || a.id.localeCompare(b.id))
+    .slice(0, 5)
+    .map(({ id }) => id);
+}
+
+export const FUERA_DE_SELECCION = 'No está en las carpetas seleccionadas.';
+
 function resolverUno(pedido) {
   const r = resolver(pedido);
   if (r.ok) return { ok: true, expediente: r.expediente };
+  const activos = getActivos();
+  if (esSeleccionDeSubcarpetas(activos)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
+  const visibles = (ids) => activos.length ? ids.filter((id) => enAmbito(id, activos)) : ids;
+  if (r.motivo === 'raiz') {
+    return { ok: false, error: 'Elige una carpeta de expediente o una de sus subcarpetas.', extra: { motivo: 'raiz' } };
+  }
   if (r.motivo === 'ambiguo') {
     return {
       ok: false,
-      error: `El expediente "${pedido}" es ambiguo: coincide con varios. Indica cuál con su ruta completa.`,
-      extra: { candidatos: r.candidatos, expedientes_disponibles: r.conocidos },
+      error: `El expediente "${pedido}" es ambiguo, indica su ruta completa.`,
+      extra: { candidatos: visibles(r.candidatos).slice(0, 5) },
     };
   }
+  const candidatos = candidatosParecidos(pedido, visibles(r.conocidos));
   return {
     ok: false,
-    error: `No hay ningún expediente llamado "${pedido}". Elige uno de los disponibles.`,
-    extra: { expedientes_disponibles: r.conocidos },
+    error: `No hay ningún expediente llamado "${pedido}".`,
+    extra: candidatos.length ? { candidatos } : {},
   };
 }
 
@@ -248,10 +329,11 @@ export function otrosFijadosRecientes(ahora = Date.now()) {
 export function exigirExpediente(explicito) {
   const pedidos = normalizarSeleccion(explicito ?? []);
 
+  const activos = getActivos();
   if (pedidos.length) {
     const r = resolverVarios(pedidos);
     if (!r.ok) return r;
-    return { ok: true, expediente: formaPublica(r.expedientes), expedientes: r.expedientes };
+    return { ok: true, expediente: guardarAmbitoDeLlamada(formaPublica(r.expedientes)), expedientes: r.expedientes };
   }
 
   const activo = getActivo();
@@ -259,41 +341,19 @@ export function exigirExpediente(explicito) {
   if (otros.length) {
     return {
       ok: false,
-      error:
-        `En este Claude se han fijado hace poco varios expedientes (${[activo, ...otros].join(', ')}), ` +
-        'seguramente desde conversaciones distintas, y el expediente activo es uno solo para todas: ' +
-        'podría ser el de otra conversación. RobinSearch no lo adivina, porque mezclar clientes es un ' +
-        'riesgo de secreto profesional. Repite la llamada indicando el expediente de ESTA conversación ' +
-        'en el parámetro "expediente", y sigue indicándolo en las siguientes.',
-      extra: { expediente_activo: activo, expedientes_recientes: [activo, ...otros], expedientes_disponibles: nombresConocidos() },
+      error: 'Se han fijado varios expedientes recientemente en este Claude, indica el de esta conversación en "expediente".',
+      extra: esSeleccionDeSubcarpetas(activos) ? {} : { expediente_activo: activo, expedientes_recientes: [activo, ...otros].slice(0, 5) },
     };
   }
-  const activos = getActivos();
   if (activos.length) {
     // Un expediente activo puede haber desaparecido del disco (carpeta renombrada o cerrada).
     const r = resolverVarios(activos);
-    if (r.ok) return { ok: true, expediente: formaPublica(r.expedientes), expedientes: r.expedientes };
+    if (r.ok) return { ok: true, expediente: guardarAmbitoDeLlamada(formaPublica(r.expedientes)), expedientes: r.expedientes };
     setActivo(null);
-    return {
-      ok: false,
-      error:
-        `El expediente activo (${etiqueta(activos)}) ya no existe: puede que se haya renombrado o ` +
-        'movido la carpeta. Vuelve a fijarlo con elegir_expediente o establecer_expediente_activo.',
-      extra: { expedientes_disponibles: nombresConocidos() },
-    };
+    return { ok: false, error: 'El expediente activo ya no existe, vuelve a elegirlo.', extra: {} };
   }
 
-  const conocidos = nombresConocidos();
-  return {
-    ok: false,
-    error:
-      'No hay expediente activo y no se ha indicado ninguno. RobinSearch no busca en todos los ' +
-      'expedientes a la vez: cada expediente es un cliente distinto y mezclarlos sería un riesgo ' +
-      'de conflicto de intereses y de secreto profesional. Pregunta al abogado en qué expediente ' +
-      'trabajar (elegir_expediente le abre la ventana de carpetas) o pasa el parámetro ' +
-      '"expediente" en esta llamada.',
-    extra: { expedientes_disponibles: conocidos },
-  };
+  return { ok: false, error: 'No hay expediente activo, usa elegir_expediente o indica "expediente".', extra: {} };
 }
 
 // La misma puerta para lo que actúa sobre UN expediente concreto: escribir (anotar, archivar un
@@ -305,10 +365,8 @@ export function exigirExpedienteUnico(explicito) {
   if (g.expedientes.length === 1) return { ok: true, expediente: g.expedientes[0], expedientes: g.expedientes };
   return {
     ok: false,
-    error:
-      `Hay varios expedientes seleccionados (${etiqueta(g.expedientes)}) y esta operación es sobre ` +
-      'UNO: indica en cuál con el parámetro "expediente".',
-    extra: { motivo: 'varios_expedientes', expedientes_activos: g.expedientes },
+    error: 'Hay varios expedientes seleccionados, indica uno para esta operación.',
+    extra: { motivo: 'varios_expedientes', expedientes_activos: g.expedientes.slice(0, 5) },
   };
 }
 
@@ -325,7 +383,7 @@ export function exigirExpedienteUnico(explicito) {
 export function enAmbito(exp, seleccionado) {
   if (!seleccionado || !exp) return false;
   if (Array.isArray(seleccionado)) return seleccionado.some((s) => enAmbito(exp, s));
-  return exp === seleccionado || String(exp).startsWith(`${seleccionado}/`);
+  return rutas.bajoPrefijoLogico(exp, seleccionado);
 }
 
 // Los expedientes conocidos que caen dentro de la selección (ella incluida).
@@ -338,11 +396,13 @@ export function ambito(seleccionado) {
 // los tiene repartidos en subcarpetas.
 export function contadoresAmbito(seleccionado) {
   const acc = { documentos: 0, fragmentos: 0, sin_ocr: 0 };
-  for (const e of catalogo()) {
-    if (!enAmbito(e.expediente, seleccionado)) continue;
-    acc.documentos += e.documentos;
-    acc.fragmentos += e.fragmentos;
-    acc.sin_ocr += e.sin_ocr;
+  for (const e of registry.all()) {
+    if (!perteneceA(e.rutaRelativa, seleccionado)) continue;
+    if (e.sinOcr) acc.sin_ocr += 1;
+    else {
+      acc.documentos += 1;
+      acc.fragmentos += e.numChunks || 0;
+    }
   }
   return acc;
 }
@@ -350,19 +410,24 @@ export function contadoresAmbito(seleccionado) {
 // ¿La ruta lógica de un documento pertenece al expediente dado?
 export function perteneceA(rutaLogica, expediente) {
   if (!expediente) return false;
-  return enAmbito(expedienteForLogicalPath(rutaLogica), expediente);
+  return normalizarSeleccion(expediente).some((id) => id === EXPEDIENTE_SIN_CARPETA
+    ? expedienteForLogicalPath(rutaLogica) === id
+    : enAmbito(rutaLogica, id));
 }
 
 // Una carpeta del disco (la que el abogado elige en la ventana del sistema) → su expediente.
 //   · fuera de las carpetas vigiladas          → { ok:false, motivo:'fuera' }
-//   · la carpeta vigilada misma (o un nivel intermedio, con expedienteDepth > 1)
-//                                               → { ok:false, motivo:'raiz', raiz, contiene }
+//   · la raíz vigilada o un nivel intermedio    → { ok:false, motivo:'raiz', raiz }
 //   · dentro de un expediente (o él mismo)      → { ok:true, expediente, exacta }
-// Una subcarpeta de un caso («Pérez/02 Prueba») da el caso entero: el aislamiento es por
-// expediente, y buscar solo en una parte se hace con el parámetro `subcarpeta` de la búsqueda.
+// Se conserva la ruta exacta de la carpeta elegida.
 export function expedienteDeCarpeta(absPath) {
   let abs = path.resolve(String(absPath || ''));
-  try { abs = fs.realpathSync.native(abs); } catch { /* si no existe, se compara tal cual */ }
+  try {
+    abs = fs.realpathSync.native(abs);
+    if (!fs.statSync(abs).isDirectory()) return { ok: false, motivo: 'fuera' };
+  } catch {
+    return { ok: false, motivo: 'fuera' };
+  }
   // La raíz también por su ruta real: /tmp → /private/tmp en macOS, unidades mapeadas…
   const roots = (config.roots || []).map((r) => {
     let real = r.real || r.path;
@@ -371,8 +436,9 @@ export function expedienteDeCarpeta(absPath) {
   });
   const hit = rutas.raizDe(roots, abs);
   if (!hit) return { ok: false, motivo: 'fuera' };
+  if (!rutas.bajoPrefijoLogico(abs, hit.raiz.real)) return { ok: false, motivo: 'fuera' };
   const raiz = hit.raiz;
-  const rel = rutas.relativaDentro(abs, hit.base);
+  const rel = rutas.relativaDentro(abs, raiz.real);
   const segmentos = String(rel || '').split(process.platform === 'win32' ? /[\\/]+/ : path.sep).filter(Boolean);
   const depth = config.expedienteDepth;
   if (segmentos.length < depth) {
@@ -381,13 +447,9 @@ export function expedienteDeCarpeta(absPath) {
       ok: false,
       motivo: 'raiz',
       raiz: prefijo,
-      contiene: nombresConocidos().filter((c) => c.startsWith(`${prefijo}/`)),
     };
   }
-  const id = [raiz.name, ...segmentos.slice(0, depth)].join('/');
-  // Con el nombre exacto del disco (caja y forma Unicode), que es como está en el índice.
-  const r = resolver(id);
-  return { ok: true, expediente: r.ok ? r.expediente : id, exacta: segmentos.length === depth };
+  return { ok: true, expediente: [raiz.name, ...segmentos].join('/'), exacta: segmentos.length === depth };
 }
 
 export default {

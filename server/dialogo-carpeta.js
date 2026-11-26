@@ -44,15 +44,21 @@ function ejecutar(cmd, args, { env, entrada } = {}) {
   });
 }
 
-const lineas = (s) => String(s || '').split(/\r?\n/).map((x) => x.trim()).filter(Boolean);
+const lineas = (s) => String(s || '').split(/\r?\n/).filter(Boolean);
 
 // macOS. `activate` sin destino trae la ventana delante (si no, se abre DETRÁS de Claude y parece
 // que no ha pasado nada) y no necesita el permiso de Automatización: no se controla otra app. La
 // carpeta inicial y el título van como argumentos, nunca pegados en el guion.
+// 25-nov-2026 (correo de Juan: «enseña todos los ficheros y trunca los nombres largos»): se probó
+// un NSOpenPanel de AppKit desde osascript (JXA) para ocultar los ficheros y ensanchar la ventana,
+// y en macOS no llega a mostrarse (la llamada se quedaba esperando sin ventana). La ventana del
+// sistema muestra los ficheros en gris, sin dejar elegirlos, y no admite ocultarlos ni fijar su
+// ancho desde AppleScript; el texto avisa de que solo se eligen carpetas, y en la vista de lista
+// (que macOS recuerda) los nombres salen enteros.
 async function mac({ inicial, titulo, varias }) {
   const guion = [
     'on run argv',
-    'set titulo to item 2 of argv',
+    'set titulo to (item 2 of argv) & ". Solo se pueden elegir carpetas."',
     'activate',
     `set r to choose folder with prompt titulo${inicial ? ' default location (POSIX file (item 1 of argv))' : ''}${varias ? ' with multiple selections allowed' : ''}`,
     'set salida to ""',
@@ -133,7 +139,9 @@ export async function elegirCarpetas({ inicial = null, titulo = 'Elige la carpet
   }
   const ini = inicial && fs.existsSync(inicial) ? inicial : null;
   try {
-    if (process.platform === 'darwin') return await mac({ inicial: ini, titulo, varias });
+    if (process.platform === 'darwin') {
+      return await mac({ inicial: ini, titulo, varias });
+    }
     if (process.platform === 'win32') return await windows({ inicial: ini, titulo });
     return await linux({ inicial: ini, titulo, varias });
   } catch (e) {

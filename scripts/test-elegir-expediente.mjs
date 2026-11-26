@@ -34,7 +34,7 @@ fs.writeFileSync(path.join(FUERA,'nota.txt'),'Fuera de lo vigilado.');
 const SIM=path.join(base,'dialogo.json');
 const elige=(x)=>fs.writeFileSync(SIM,JSON.stringify(x));
 
-const env={...process.env,ROBIN_TOKEN:'t',ROBIN_FOLDERS:MADRE,
+const env={...process.env,ROBIN_TOKEN:'t',ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN:'0',ROBIN_FOLDERS:MADRE,
   ROBIN_DATA_DIR:path.join(base,'datos'),ROBIN_OCR:'false',ROBIN_LOG_LEVEL:'error',
   ROBIN_UPDATE_URL:'http://127.0.0.1:9/no',
   ROBIN_DIALOGO_SIMULADO:`@${SIM}`,ROBIN_ESPERA_DIALOGO_MS:'1500'};
@@ -76,46 +76,57 @@ async function main(){
   check('después, la búsqueda queda en ese caso',
     servido(b).includes('SECRETO-PEREZ-8891') && !servido(b).includes('SECRETO-HERENCIA-5512') && !servido(b).includes('SECRETO-GOMEZ-2035'));
 
-  // --- 2. Una subcarpeta del caso fija el caso entero ---
+  // --- 2. Una subcarpeta del caso conserva su alcance ---
   elige({rutas:[path.join(MADRE,'Gómez - Despido','prueba')]});
   r=await call('elegir_expediente');
-  check('una subcarpeta del caso fija el caso entero y lo dice',
-    !r.isError && r.data.expediente_activo===E('Gómez - Despido') && /subcarpeta/.test(r.data.nota_subcarpeta||''), r.raw.slice(0,200));
+  check('una subcarpeta del caso conserva su alcance y lo dice',
+    !r.isError && r.data.expediente_activo===E('Gómez - Despido/prueba') && r.data.documentos_indexados===1 && /exactas/.test(r.data.nota_subcarpeta||''), r.raw.slice(0,200));
 
   // --- 3. Rechazos: la carpeta madre, algo de fuera, una carpeta sin indexar ---
   const antes=(await call('estado_servidor')).data.expediente_activo;
   elige({rutas:[MADRE]});
   r=await call('elegir_expediente');
-  check('la carpeta de arriba NO se fija: se pregunta si son piezas de un asunto o clientes distintos',
-    r.isError && r.data.rechazados?.[0]?.necesita_confirmacion===true && r.data.rechazados[0].contiene.length===4
-    && (await call('estado_servidor')).data.expediente_activo===antes, r.raw.slice(0,200));
+  check('la carpeta de arriba se rechaza y se conserva la selección', r.isError
+    && r.data.rechazados?.[0]?.motivo==='raiz'
+    && (await call('estado_servidor')).data.expediente_activo===antes);
+  elige({rutas:[path.join(MADRE,'Pérez - Divorcio'),FUERA]});
+  r=await call('elegir_expediente',{varias:true});
+  check('una carpeta rechazada impide activar toda la selección múltiple',r.isError && r.data.rechazados?.length===1 &&
+    (await call('estado_servidor')).data.expediente_activo===antes);
   elige({rutas:[FUERA]});
   r=await call('elegir_expediente');
   check('una carpeta que RobinSearch no vigila se rechaza',r.isError && /no vigila|No está dentro/.test(r.raw));
   check('…y no se filtra su ruta completa (solo el nombre)',!r.raw.includes(base));
   elige({rutas:[path.join(MADRE,'Caso vacío')]});
   r=await call('elegir_expediente');
-  check('una carpeta sin documentos indexados se rechaza',r.isError && /indexad/.test(r.raw));
-  check('los rechazos traen la lista de expedientes para elegir por número',
-    Array.isArray(r.data.expedientes_disponibles) && r.data.expedientes_disponibles.length===4
-    && !r.data.expedientes_disponibles.some(e=>e.expediente.includes('Caso vacío')));
+  check('se puede fijar una carpeta vacía', !r.isError && r.data.documentos_indexados===0);
 
   // --- 4. Cerrar la ventana / no poder abrirla ---
   elige({cancelar:true});
   r=await call('elegir_expediente');
-  check('cerrar la ventana no cambia nada y ofrece la lista',!r.isError && r.data.cancelado===true && r.data.expedientes_disponibles.length===4);
+  check('cerrar la ventana no cambia nada',!r.isError && r.data.cancelado===true);
   elige({error:'sin pantalla'});
   r=await call('elegir_expediente');
-  check('si la ventana no se abre, error explícito con la lista',r.isError && r.data.expedientes_disponibles.length===4);
+  check('si la ventana no se abre, error explícito',r.isError);
 
   // --- 5. El abogado tarda más de lo que Claude espera ---
-  elige({rutas:[path.join(MADRE,'Pérez - Herencia')],tarda_ms:2500});
-  r=await call('elegir_expediente');
-  check('si tarda, contesta «pendiente» sin fijar nada',!r.isError && r.data.pendiente===true);
-  elige({rutas:[path.join(MADRE,'Gómez - Despido')]}); // si abriese OTRA ventana, elegiría esto
-  r=await call('elegir_expediente');
-  check('la siguiente llamada recoge la MISMA elección (no abre otra ventana)',
-    !r.isError && r.data.expediente_activo===E('Pérez - Herencia'), r.raw.slice(0,200));
+  check('añadir exige identificar la selección que se amplía',(await call('elegir_expediente',{anadir:true})).isError);
+  elige({rutas:[path.join(MADRE,'Pérez - Herencia')],tarda_ms:3500});
+  r=await call('elegir_expediente',{anadir:true,seleccion_base:E('Pérez - Divorcio')});
+  const apertura_id=r.data.apertura_id;
+  check('si tarda, contesta «pendiente» con identificador',!r.isError && r.data.pendiente===true && Boolean(apertura_id));
+  const otra=await call('elegir_expediente');
+  check('otro chat no se engancha a la ventana abierta',otra.isError && !otra.data.apertura_id);
+  await call('establecer_expediente_activo',{expediente:'Gómez - Despido'});
+  await new Promise(res=>setTimeout(res,2700));
+  elige({rutas:[path.join(MADRE,'Gómez - Despido')]});
+  const nueva=await call('elegir_expediente');
+  check('una nueva apertura no recoge el resultado pendiente de otro chat',nueva.data.expediente_activo===E('Gómez - Despido'));
+  const recogidas=await Promise.all([call('elegir_expediente',{apertura_id}),call('elegir_expediente',{apertura_id})]);
+  const recogida=recogidas.find(x=>!x.isError);
+  check('solo se consume una vez y añade a la selección del chat que abrió',
+    recogidas.filter(x=>x.isError).length===1 &&
+    JSON.stringify(recogida?.data.expediente_activo)===JSON.stringify([E('Pérez - Divorcio'),E('Pérez - Herencia')]));
 
   // --- 6. Varias carpetas separadas en el mismo trabajo ---
   elige({rutas:[path.join(MADRE,'Pérez - Divorcio'),path.join(MADRE,'Pérez - Herencia')]});
@@ -158,6 +169,11 @@ async function main(){
   check('"anadir" suma sin quitar los anteriores',!r.isError && r.data.expediente_activo.length===3);
   r=await call('establecer_expediente_activo',{expediente:['Pérez - Divorcio','No existe']});
   check('si uno de la lista no existe, no se fija nada a medias',r.isError && (await call('estado_servidor')).data.expediente_activo.length===3);
+
+  const sugerencias = await call('establecer_expediente_activo',{expediente:'Pérez Divorco'});
+  check('un nombre erróneo sugiere solo candidatos parecidos',
+    sugerencias.isError && sugerencias.data.candidatos?.includes(E('Pérez - Divorcio'))
+    && sugerencias.data.candidatos.length<=5 && !sugerencias.data.expedientes_disponibles);
 
   // --- 8. Lo de siempre sigue igual ---
   r=await call('establecer_expediente_activo',{expediente:'Gómez - Despido'});

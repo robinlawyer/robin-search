@@ -9,19 +9,12 @@ import * as expedientes from './expedientes.js';
 
 const ESPERA_REESCANEO_MS = Number(process.env.ROBIN_ESPERA_REESCANEO_MS) || 20000;
 
-// Un expediente que ABARCA otros (la carpeta vigilada cuando es la de un caso con piezas en
-// subcarpetas, o una carpeta madre con ficheros sueltos): sus expedientes de dentro.
-export function abarcaVarios(id) {
-  return expedientes.ambito(id).filter((c) => c !== id);
-}
-
 // → { ok: true, respuesta } | { ok: false, error, extra }
-export async function fijarSeleccion(ids, { anadir = false } = {}) {
+export async function fijarSeleccion(ids, { anadir = false, base } = {}) {
   const nuevos = expedientes.normalizarSeleccion(ids);
 
-  const seleccion = anadir
-    ? expedientes.normalizarSeleccion([...expedientes.getActivos(), ...nuevos])
-    : nuevos;
+  const anterior = base ?? (anadir ? expedientes.getActivos() : []);
+  const seleccion = expedientes.normalizarSeleccion([...anterior, ...nuevos]);
   expedientes.setActivo(seleccion);
 
   // Si un expediente vive en una carpeta de RED (Z:\\ o montaje del servidor del despacho), se
@@ -45,7 +38,7 @@ export async function fijarSeleccion(ids, { anadir = false } = {}) {
 
   // Contadores de TODO el ámbito (cada expediente y sus subcarpetas), no solo de su raíz.
   const ficha = expedientes.contadoresAmbito(seleccion);
-  const activo = expedientes.getActivo();
+  const activo = seleccion.length === 1 ? seleccion[0] : seleccion;
   const respuesta = {
     expediente_activo: activo,
     documentos_indexados: ficha.documentos,
@@ -55,7 +48,10 @@ export async function fijarSeleccion(ids, { anadir = false } = {}) {
     aviso_conversaciones: expedientes.AVISO_CONVERSACIONES,
   };
   const otros = expedientes.otrosFijadosRecientes();
-  if (otros.length) respuesta.otros_expedientes_recientes = otros;
+  if (otros.length) {
+    if (!expedientes.esSeleccionDeSubcarpetas(seleccion)) respuesta.otros_expedientes_recientes = otros.slice(0, 5);
+    respuesta.aviso_varias_conversaciones = `Las llamadas de esta conversación van con "expediente": ${JSON.stringify(activo)}.`;
+  }
   if (seleccion.length > 1) {
     respuesta.por_expediente = seleccion.map((id) => ({ expediente: id, ...expedientes.contadoresAmbito(id) }));
     respuesta.nota_varios =
@@ -94,4 +90,4 @@ export async function fijarSeleccion(ids, { anadir = false } = {}) {
   return { ok: true, respuesta };
 }
 
-export default { fijarSeleccion, abarcaVarios };
+export default { fijarSeleccion };

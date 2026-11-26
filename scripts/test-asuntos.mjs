@@ -4,6 +4,8 @@
 // y al volver se cuenta lo que ha cambiado desde la última sesión.
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import AdmZip from 'adm-zip';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
 
 const REPO = process.env.REPO || fileURLToPath(new URL('..', import.meta.url));
@@ -14,24 +16,32 @@ const results=[]; const check=(n,c,d='')=>{results.push(c);console.log(`${c?'  O
 
 const base=fs.mkdtempSync(path.join(os.tmpdir(),'rs-asuntos-'));
 const MADRE=path.join(base,'Expedientes');
+const GRUPO=path.join(MADRE,'Asuntos del despacho');
+const DOCUMENTOS=path.join(base,'perfil','Documents','RobinLawyer','Asuntos');
+fs.mkdirSync(DOCUMENTOS,{recursive:true});
+const perfil = 'data:text/javascript,' + encodeURIComponent(
+  `import os from 'node:os'; os.homedir = () => ${JSON.stringify(path.join(base,'perfil'))};`
+);
 const CASOS={
   'Ruiz - Cliente':{secreto:'SECRETO-RUIZ-CLIENTE-1001',texto:'Contrato de obra de la nave y requerimiento previo.'},
   'Ruiz - Procedimiento':{secreto:'SECRETO-RUIZ-PROC-2002',texto:'Demanda de resolución del contrato de obra y daños.'},
   'Otro - Cliente':{secreto:'SECRETO-OTRO-3003',texto:'Despido disciplinario y conciliación.'},
 };
 for(const [caso,d] of Object.entries(CASOS)){
-  fs.mkdirSync(path.join(MADRE,caso,'docs'),{recursive:true});
-  fs.writeFileSync(path.join(MADRE,caso,'escrito.txt'),`${d.texto} ${d.secreto}.`);
-  fs.writeFileSync(path.join(MADRE,caso,'docs','anexo.txt'),`Anexo del asunto. ${d.secreto}.`);
+  fs.mkdirSync(path.join(GRUPO,caso,'docs'),{recursive:true});
+  fs.writeFileSync(path.join(GRUPO,caso,'escrito.txt'),`${d.texto} ${d.secreto}.`);
+  fs.writeFileSync(path.join(GRUPO,caso,'docs','anexo.txt'),`Anexo del asunto. ${d.secreto}.`);
 }
 const DATOS=path.join(base,'datos');
-const env={...process.env,ROBIN_TOKEN:'t',ROBIN_FOLDERS:MADRE,ROBIN_DATA_DIR:DATOS,ROBIN_OCR:'false',
-  ROBIN_LOG_LEVEL:'error',ROBIN_UPDATE_URL:'http://127.0.0.1:9/no'};
+const env={...process.env,ROBIN_TOKEN:'t',ROBIN_FOLDERS:JSON.stringify([MADRE,DOCUMENTOS]),ROBIN_DATA_DIR:DATOS,ROBIN_OCR:'false',
+  ROBIN_LOG_LEVEL:'error',ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN:'0',ROBIN_VIGILANTE:'ninguno',
+  ROBIN_DIALOGO_SIMULADO:JSON.stringify({rutas:[path.join(GRUPO,'Ruiz - Cliente'),path.join(GRUPO,'Ruiz - Procedimiento')]}),
+  ROBIN_UPDATE_URL:'http://127.0.0.1:9/no'};
 
 function arrancar(){
-  const c=spawn(process.execPath,[path.join(REPO,'server/index.js')],{env,stdio:['pipe','pipe','pipe']});
+  const c=spawn(process.execPath,['--import',perfil,path.join(REPO,'server/index.js')],{env,stdio:['pipe','pipe','pipe']});
   let buf=''; const w=new Map(); let id=1;
-  c.stderr.on('data',()=>{});
+  c.stderr.on('data',(datos)=>process.stderr.write(datos));
   c.stdout.on('data',(d)=>{buf+=d.toString();let i;
     while((i=buf.indexOf('\n'))>=0){const l=buf.slice(0,i).trim();buf=buf.slice(i+1);if(!l)continue;
       let m;try{m=JSON.parse(l);}catch{continue;}const f=w.get(m.id);if(f){w.delete(m.id);f(m);}}});
@@ -48,10 +58,10 @@ async function listo(s,n){
   s.c.stdin.write(JSON.stringify({jsonrpc:'2.0',method:'notifications/initialized'})+'\n');
   let est;
   for(let i=0;i<120;i++){est=(await s.call('estado_servidor')).data;
-    if(est.estado==='activo'&&est.documentos_indexados>=n)break; await new Promise(r=>setTimeout(r,1500));}
+    if(est.documentos_indexados>=n)break; await new Promise(r=>setTimeout(r,1500));}
   return est;
 }
-const F=(x)=>`Expedientes/${x}`;
+const F=(x)=>`Expedientes/Asuntos del despacho/${x}`;
 const dormir=(ms)=>new Promise(r=>setTimeout(r,ms));
 
 async function main(){
@@ -64,12 +74,19 @@ async function main(){
   let r=await s.call('ficha_asunto',{accion:'listar'});
   check('sin asuntos, la lista sale vacía y sin activo',!r.isError&&r.data.asuntos.length===0&&r.data.activo===null);
 
-  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Ruiz — obra de la nave',carpetas_expediente:['Ruiz - Cliente','Inexistente']});
+  const inventarioAjeno = await s.call('listar_documentos_indexados',{expediente:F('Otro - Cliente')});
+  const busquedaAjena = await s.call('buscar_documentos',{query:'despido',expediente:F('Otro - Cliente')});
+  const tercero = inventarioAjeno.data.documentos[0];
+  const fragmentoAjeno = busquedaAjena.data.fragmentos[0];
+  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Ruiz — obra de la nave',carpetas_expediente:[F('Ruiz - Cliente'),'Inexistente']});
   check('una carpeta que no existe impide crear el asunto (no se crea a medias)',r.isError&&/Inexistente/.test(r.raw));
   r=await s.call('ficha_asunto',{accion:'listar'});
   check('y no queda nada creado',r.data.asuntos.length===0);
 
-  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Ruiz — obra de la nave',carpetas_expediente:['Ruiz - Cliente','Ruiz - Procedimiento'],orden:'civil'});
+  const eleccion = await s.call('elegir_expediente',{varias:true});
+  check('el selector conserva las dos subcarpetas hermanas', !eleccion.isError &&
+    JSON.stringify(eleccion.data.expediente_activo)===JSON.stringify([F('Ruiz - Cliente'),F('Ruiz - Procedimiento')]));
+  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Ruiz — obra de la nave',carpetas_expediente:[F('Ruiz - Cliente'),F('Ruiz - Procedimiento')],orden:'civil'});
   const id=r.data.asunto?.asunto_id;
   check('crear: un asunto con DOS carpetas independientes',!r.isError&&r.data.asunto.carpetas_expediente.length===2,JSON.stringify(r.data.asunto?.carpetas_expediente));
   check('nace en fase 1 (Expediente) con su puerta',r.data.asunto.fase_director.numero===1&&/objetivo/i.test(r.data.asunto.puerta_pendiente));
@@ -83,6 +100,38 @@ async function main(){
   check('la búsqueda responde',!b.isError,b.raw.slice(0,120));
   check('buscar cubre las dos carpetas del asunto',txt.includes('SECRETO-RUIZ-CLIENTE-1001')&&txt.includes('SECRETO-RUIZ-PROC-2002'));
   check('y nunca la del otro cliente',!txt.includes('SECRETO-OTRO-3003'));
+
+  const estadoAcotado = await s.call('estado_servidor');
+  check('estado en el asunto solo cuenta los documentos seleccionados',estadoAcotado.data.documentos_indexados===4 &&
+    !estadoAcotado.data.expedientes_detectados.includes('Expedientes/Asuntos del despacho'));
+  const listado = await s.call('listar_documentos_indexados');
+  check('el inventario solo devuelve las cuatro piezas de las dos subcarpetas', listado.data.total===4 && !listado.raw.includes('Otro - Cliente'));
+  const explicito = await s.call('buscar_documentos',{query:'despido',expediente:F('Otro - Cliente')});
+  check('el expediente explícito de otro chat prevalece', !explicito.isError && explicito.raw.includes('SECRETO-OTRO'));
+  const catalogo = await s.call('estado_servidor',{listar_expedientes:true});
+  check('ni el catálogo expreso sale del asunto',catalogo.data.expedientes_detectados.length===2 && !catalogo.raw.includes('Otro - Cliente'));
+  const desconocido = await s.call('buscar_documentos',{query:'despido',expediente:'Otro - Client'});
+  check('un nombre fallido no sugiere carpetas ajenas',desconocido.isError && /No está en las carpetas seleccionadas/.test(desconocido.raw) && !desconocido.data.candidatos);
+  for (const [herramienta, argumentos] of [
+    ['obtener_documento',{doc_id:tercero.doc_id}],
+    ['indice_documento',{doc_id:tercero.doc_id}],
+    ['leer_seccion',{doc_id:tercero.doc_id,seccion:'s1'}],
+    ['obtener_fragmento',{doc_id:fragmentoAjeno.doc_id,chunk_id:fragmentoAjeno.chunk_id}],
+    ['anotar',{doc_id:tercero.doc_id,expediente:F('Ruiz - Cliente'),desde_fragmento:0,resumen:'Intento de anotación ajena'}],
+  ]) {
+    const respuesta = await s.call(herramienta,argumentos);
+    check(`${herramienta} no entrega ni admite el documento de la tercera carpeta`,
+      respuesta.isError && !respuesta.raw.includes('SECRETO-OTRO') && !respuesta.raw.includes('Otro - Cliente'), respuesta.raw.slice(0,110));
+  }
+  const expediente = F('Ruiz - Cliente');
+  const ventana = await s.call('siguiente_por_revisar',{expediente});
+  const anotada = await s.call('anotar',{expediente,doc_id:ventana.data.doc_id,
+    desde_fragmento:ventana.data.desde_fragmento,resumen:'Revisión dentro del asunto'});
+  check('el barrido permite anotar un documento propio', !anotada.isError && anotada.data.guardada);
+  for (const herramienta of ['siguiente_por_revisar','cambios_expediente','obtener_anotaciones']) {
+    const respuesta = await s.call(herramienta,{expediente:F('Ruiz - Cliente')});
+    check(`${herramienta} solo trabaja en la subcarpeta indicada`, !respuesta.isError && !respuesta.raw.includes('Otro - Cliente'), respuesta.raw.slice(0,110));
+  }
 
   // La fase no se toca con actualizar.
   r=await s.call('ficha_asunto',{accion:'actualizar',fase_director:3});
@@ -101,6 +150,10 @@ async function main(){
   // Resolver la puerta exige la decisión del abogado.
   r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:2});
   check('resolver una puerta sin decisión se rechaza',r.isError&&/decision/i.test(r.raw));
+  for (const params of [{fase_siguiente:3},{fase_siguiente:1},{fase_siguiente:0},{fase_siguiente:2,puerta:'Otra puerta'}]) {
+    const invalida=await s.call('ficha_asunto',{accion:'resolver_puerta',decision:'Sí',...params});
+    check('la transición inválida o puerta ajena se rechaza',invalida.isError,JSON.stringify(params));
+  }
   r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:2,decision:'1. Sí, son esos los datos',prompts_abogado:1,correccion:false});
   check('con la decisión pasa a la fase 2 y queda registrada',!r.isError&&r.data.asunto.fase_director.numero===2&&r.data.decision_registrada.decision==='1. Sí, son esos los datos');
   check('y guarda la medida de prompts del abogado',r.data.decision_registrada.prompts_abogado===1&&r.data.asunto.metricas.prompts_abogado===1);
@@ -112,16 +165,15 @@ async function main(){
   r=await s.call('ficha_asunto',{accion:'actualizar',escritos:[{titulo:'Demanda de resolución',estado:'borrador',ruta:'escritos/demanda-v1.docx'}]});
   check('como borrador, sí',!r.isError&&r.data.asunto.escritos[0].estado==='borrador');
   r=await s.call('ficha_asunto',{accion:'actualizar',escritos:[{titulo:'Demanda de resolución',estado:'validado',version:2}],decision:'Validado, adelante'});
-  check('con decisión pasa a validado y se registra',!r.isError&&r.data.asunto.escritos[0].estado==='validado'&&r.data.asunto.decisiones.at(-1).decision==='Validado, adelante');
-  check('y conserva la ruta del borrador',r.data.asunto.escritos[0].ruta==='escritos/demanda-v1.docx');
+  check('ni con decisión nace validada una versión sin guardar',r.isError);
 
   // anotar_decision no cambia la fase.
-  const antes=r.data.asunto.fase_director.numero;
+  const antes=(await s.call('ficha_asunto',{accion:'leer'})).data.asunto.fase_director.numero;
   r=await s.call('ficha_asunto',{accion:'anotar_decision',decision:'Vamos por juicio ordinario',puerta:'¿Por qué vía procesal vamos?'});
   check('anotar_decision registra sin cambiar de fase',!r.isError);
   r=await s.call('ficha_asunto',{accion:'leer'});
   check('…y la fase sigue igual',r.data.asunto.fase_director.numero===antes);
-  const nDec=r.data.asunto.decisiones.length;
+
 
   // Reabrir un paso (paso 8): queda como cambio detectado.
   r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:1,decision:'Sí, reábrelo',motivo_reapertura:'Nueva carpeta del procedimiento'});
@@ -135,8 +187,63 @@ async function main(){
   const json=fs.readFileSync(path.join(DATOS,'asuntos.json'),'utf8');
   check('la ficha no copia el contenido de los documentos',!json.includes('SECRETO-RUIZ'));
 
+  const titulo = 'Demanda: resolución';
+  const guardar = {accion:'guardar_escrito',titulo,version:1,contenido:'# Demanda\n\nTexto **importante** en *cursiva*.\n\n- Hecho primero'};
+  const docx = await s.call('ficha_asunto',guardar);
+  check('guarda v1 fuera de Documents si esa carpeta está vigilada', !docx.isError &&
+    docx.data.ruta.endsWith('Demanda_ resolución v1.docx') && !docx.data.ruta.startsWith(DOCUMENTOS) && /alternativa/.test(docx.data.aviso));
+  if (!docx.isError) {
+    const documento = new AdmZip(docx.data.ruta).readAsText('word/document.xml');
+    check('el DOCX contiene título, negrita, cursiva y lista', ['Titulo','<w:b/>','<w:i/>','• Hecho primero'].every(x=>documento.includes(x)));
+  }
+  r=await s.call('ficha_asunto',guardar);
+  check('guardar la misma versión no sobrescribe',r.isError);
+  const validar = {accion:'actualizar',escritos:[
+    ...docx.data.asunto.escritos.filter(e=>e.titulo!==titulo),{titulo,version:1,estado:'validado'}],
+    decision:'Validada la primera versión'};
+  const copiarBorrador = {accion:'copiar_al_expediente',titulo,version:1,carpeta_destino:F('Ruiz - Cliente'),decision:'Copia'};
+  check('un borrador no se copia aunque se confirme',(await s.call('ficha_asunto',copiarBorrador)).isError);
+  check('Robin no puede validar la versión',(await s.call('ficha_asunto',{...validar,origen:'robin'})).isError);
+  const bytes=fs.readFileSync(docx.data.ruta);
+  fs.appendFileSync(docx.data.ruta,'cambio');
+  const modificada=await s.call('ficha_asunto',validar);
+  check('validar verifica la huella de guardado',modificada.isError && /huella/.test(modificada.raw));
+  fs.writeFileSync(docx.data.ruta,bytes);
+  const validada=await s.call('ficha_asunto',validar);
+  check('el abogado valida después la versión guardada',!validada.isError && validada.data.asunto.escritos.find(e=>e.titulo===titulo).estado==='validado');
+  const subir = {accion:'actualizar',escritos:[...docx.data.asunto.escritos.filter(e=>e.titulo!==titulo),{titulo,version:2}]};
+  r=await s.call('ficha_asunto',subir);
+  check('la revisión exige las palabras del abogado',r.isError);
+  const inicial = docx.data.asunto.metricas.correcciones_en_puertas;
+  r=await s.call('ficha_asunto',{...subir,decision:'Quita el segundo hecho'});
+  check('la revisión registra y cuenta la corrección del abogado',!r.isError && r.data.asunto.metricas.correcciones_en_puertas===inicial+1);
+  r=await s.call('ficha_asunto',{...guardar,version:2});
+  check('la revisión registrada se guarda como v2',!r.isError && r.data.ruta.endsWith('v2.docx') && r.data.asunto.escritos.find(e=>e.titulo===titulo).estado==='borrador');
+  const propia=await s.call('ficha_asunto',{...guardar,version:3,origen:'robin',decision:'Corregí una errata'});
+  check('la corrección propia no se atribuye al abogado',!propia.isError && propia.data.asunto.metricas.correcciones_en_puertas===inicial+1
+    && propia.data.asunto.deducciones_de_robin_sin_confirmar.some(d=>d.decision==='Corregí una errata'));
+  r=await s.call('ficha_asunto',{accion:'anotar_decision',origen:'robin',decision:'Deducción sobre la vía'});
+  check('anotar una deducción la etiqueta como no confirmada',!r.isError && /sin confirmar/.test(r.data.deduccion_registrada.aviso));
+  r=await s.call('ficha_asunto',{accion:'resolver_puerta',fase_siguiente:2,origen:'robin',decision:'Deducción sobre la vía'});
+  check('una deducción no puede resolver la puerta',r.isError);
+  check('los dos espejos muestran la deducción en su apartado',
+    ['ficha.md','decisiones.md'].every(nombre=>fs.readFileSync(path.join(esp,nombre),'utf8').split('## Deducciones de Robin')[1]?.includes('Deducción sobre la vía')));
+  const copia = {accion:'copiar_al_expediente',titulo,version:1,carpeta_destino:F('Ruiz - Cliente')};
+  check('copiar exige confirmación expresa',(await s.call('ficha_asunto',copia)).isError);
+  check('copiar rechaza una carpeta ajena',(await s.call('ficha_asunto',{...copia,carpeta_destino:F('Otro - Cliente'),decision:'Sí'})).isError);
+  check('una revisión no hereda la validación de v1',(await s.call('ficha_asunto',{...copia,version:2,decision:'Sí'})).isError);
+  fs.appendFileSync(docx.data.ruta,'cambio');
+  check('copiar verifica la huella de la versión validada',(await s.call('ficha_asunto',{...copia,decision:'Sí'})).isError);
+  fs.writeFileSync(docx.data.ruta,bytes);
+  r=await s.call('ficha_asunto',{...copia,decision:'Sí, copia esa v1 en Ruiz - Cliente'});
+  check('copia la versión confirmada y registra la decisión',!r.isError &&
+    fs.readFileSync(r.data.ruta).equals(fs.readFileSync(docx.data.ruta)) && r.data.asunto.decisiones.at(-1).sha256===createHash('sha256').update(bytes).digest('hex'));
+  check('copiar dos veces no sobrescribe',(await s.call('ficha_asunto',{...copia,decision:'Sí'})).isError);
+  if (!r.isError) fs.unlinkSync(r.data.ruta);
+  const decisionesAntesDeReinicio = r.data.asunto?.decisiones.length;
+
   // Un segundo asunto: solo uno activo.
-  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Otro — despido',carpetas_expediente:'Otro - Cliente',orden:'laboral'});
+  r=await s.call('ficha_asunto',{accion:'crear',nombre:'Otro — despido',carpetas_expediente:F('Otro - Cliente'),orden:'laboral'});
   const id2=r.data.asunto?.asunto_id;
   r=await s.call('ficha_asunto',{accion:'listar'});
   check('solo un asunto activo a la vez',r.data.asuntos.filter(a=>a.activo).length===1&&r.data.activo===id2);
@@ -156,27 +263,29 @@ async function main(){
   // Reiniciar Claude: no queda nada activo, pero la ficha sigue.
   await terminar(s.c);
   // Mientras tanto llega un documento nuevo a una carpeta del asunto y otro cambia.
-  fs.writeFileSync(path.join(MADRE,'Ruiz - Procedimiento','auto-admision.txt'),'Auto de admisión a trámite. SECRETO-RUIZ-AUTO-4004.');
+  fs.writeFileSync(path.join(GRUPO,'Ruiz - Procedimiento','auto-admision.txt'),'Auto de admisión a trámite. SECRETO-RUIZ-AUTO-4004.');
+  fs.writeFileSync(path.join(GRUPO,'Otro - Cliente','privado.txt'),'Secreto de otro cliente');
   await dormir(1100);
-  fs.appendFileSync(path.join(MADRE,'Ruiz - Cliente','escrito.txt'),' Adenda con nueva fecha de entrega.');
+  fs.appendFileSync(path.join(GRUPO,'Ruiz - Cliente','escrito.txt'),' Adenda con nueva fecha de entrega.');
   s=arrancar();
-  est=await listo(s,7);
+  est=await listo(s,8);
   r=await s.call('ficha_asunto',{accion:'listar'});
   check('tras reiniciar no hay asunto activo («no se queda pegado»)',r.data.activo===null);
   check('pero el asunto sigue, el más reciente primero, con su fase y su puerta',r.data.asuntos[0]?.asunto_id===id&&r.data.asuntos[0].fase_director.numero===1);
   r=await s.call('ficha_asunto',{accion:'leer',asunto_id:id});
-  check('las decisiones siguen todas (solo se añaden)',r.data.asunto.decisiones.length===nDec+1);
+  check('las decisiones siguen todas (solo se añaden)',r.data.asunto.decisiones.length===decisionesAntesDeReinicio);
   r=await s.call('ficha_asunto',{accion:'activar',asunto_id:id});
   const cam=r.data.cambios_desde_ultima_sesion||[];
   const todo=JSON.stringify(cam);
   check('al volver cuenta lo NUEVO desde la última sesión',todo.includes('auto-admision.txt'),todo.slice(0,300));
+  check('los cambios nunca incluyen la tercera carpeta', !todo.includes('privado.txt') && !todo.includes('Otro - Cliente'));
   check('y lo MODIFICADO',cam.some(x=>(x.modificados||[]).some(m=>m.includes('escrito.txt'))));
   check('y lo deja anotado en cambios_detectados',r.data.asunto.cambios_detectados.some(x=>/1 nuevos/.test(x.cambio)));
   r=await s.call('ficha_asunto',{accion:'activar',asunto_id:id});
   check('una segunda apertura ya no repite los mismos cambios',(r.data.cambios_desde_ultima_sesion||[]).length===0);
 
   // Una carpeta del asunto desaparece: activar no busca en «lo que quede».
-  fs.renameSync(path.join(MADRE,'Ruiz - Cliente'),path.join(MADRE,'Ruiz - Cliente (archivado)'));
+  fs.renameSync(path.join(GRUPO,'Ruiz - Cliente'),path.join(GRUPO,'Ruiz - Cliente (archivado)'));
   let rr;
   for(let i=0;i<40;i++){rr=await s.call('ficha_asunto',{accion:'activar',asunto_id:id});if(rr.isError)break;await dormir(1000);}
   check('si una carpeta del asunto ya no existe, activar lo dice y no abre a medias',rr.isError&&/carpeta/i.test(rr.raw),rr.raw.slice(0,160));

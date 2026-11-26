@@ -29,7 +29,7 @@
 // Code a la vez) comparten la foto bajo cerrojo: lo que cuenta uno no lo repite el otro.
 
 import fs from 'node:fs';
-import { config, ensureDataDirs, expedienteForLogicalPath } from './config.js';
+import { config, ensureDataDirs } from './config.js';
 import { log } from './logger.js';
 import { conCerrojoDeFichero, escribirJson, leerJson } from './persistencia.js';
 import * as registry from './indexer/registry.js';
@@ -86,7 +86,7 @@ function entradasDe(expediente) {
     .entries()
     .map(([abs, e]) => ({ abs, ...e }))
     .filter((e) =>
-      expedientes.enAmbito(e.expediente || expedienteForLogicalPath(e.rutaRelativa), expediente),
+      expedientes.perteneceA(e.rutaRelativa, expediente),
     );
 }
 
@@ -150,28 +150,31 @@ const sinDocId = ({ docId, ...resto }) => resto;
 // que aún no se ha contado; si no, null.
 export function alConsultar(expediente, ahora = Date.now()) {
   if (!expediente) return null;
-  const previa = actividad.get(expediente);
+  const clave = Array.isArray(expediente) ? JSON.stringify([...expediente].sort()) : expediente;
+  const previa = actividad.get(clave);
   const enSesion = Boolean(previa && ahora - previa.ultima < PAUSA_MS);
   const sesion = enSesion
     ? previa
     : { contados: new Set(), guardadaUltima: 0, inicio: ahora };
   sesion.ultima = ahora;
-  actividad.set(expediente, sesion);
+  actividad.set(clave, sesion);
   try {
     const entradas = entradasDe(expediente);
     const porId = new Map(entradas.map((e) => [e.docId, e]));
     return conFoto((todo) => {
-      const guardado = todo[expediente];
+      const guardado = todo[clave];
       const isoAhora = new Date(ahora).toISOString();
       if (!guardado?.docs) {
         // Primera vez: no hay con qué comparar. Lo que hay ahora es la línea base.
         const docs = {};
         for (const e of entradas) docs[e.docId] = fotoDe(e);
-        todo[expediente] = { docs, ultima: isoAhora };
+        todo[clave] = { docs, ultima: isoAhora };
         sesion.guardadaUltima = ahora;
         return { escribir: true, resultado: null };
       }
-      const c = comparar(guardado.docs, entradas);
+      const fotosPermitidas = Object.fromEntries(Object.entries(guardado.docs)
+        .filter(([, foto]) => expedientes.perteneceA(foto.r, expediente)));
+      const c = comparar(fotosPermitidas, entradas);
       // Dentro de una sesión, lo ya contado en ella que vuelve a cambiar se aplaza (ni se cuenta
       // ni pasa a la foto): se contará al empezar la sesión siguiente.
       const aplazar = (l) => (enSesion ? l.filter((x) => !sesion.contados.has(x.docId)) : l);
@@ -253,13 +256,6 @@ export function alConsultar(expediente, ahora = Date.now()) {
     log.warn('No se pudo comparar con lo ya contado', { expediente, err: String(err) });
     return null;
   }
-}
-
-// Expediente al que va una llamada: el explícito o el activo. Sin error si no hay (la propia
-// herramienta ya lo habrá dicho).
-export function expedienteDeLaLlamada(args) {
-  const g = expedientes.exigirExpediente(args?.expediente ?? null);
-  return g.ok ? g.expediente : null;
 }
 
 // Para las pruebas.

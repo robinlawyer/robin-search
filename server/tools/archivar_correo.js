@@ -31,6 +31,8 @@ import * as archivo from '../correo/archivo.js';
 import { limiteBytes, logicalPath } from '../config.js';
 import { log } from '../logger.js';
 
+import { rutaReal } from '../escritos.js';
+
 export const definition = {
   name: 'archivar_correo',
   title: 'Archivar un correo en el expediente',
@@ -146,8 +148,7 @@ export async function handler(args) {
   const puerta = expedientes.exigirExpedienteUnico(args?.expediente || null);
   if (!puerta.ok) {
     return fail(
-      `${puerta.error} Para archivar un correo hay que saber en qué expediente va: dímelo o `
-      + 'fíjalo con elegir_expediente o establecer_expediente_activo.',
+      puerta.error,
       { ...puerta.extra, motivo: 'sin_expediente' },
     );
   }
@@ -171,7 +172,10 @@ export async function handler(args) {
     .map((x) => archivo.nombreSeguro(x, { max: 80, porDefecto: archivo.CARPETA_COMUNICACIONES }));
   const carpetaDestino = partes.length ? path.join(raizExpediente, ...partes) : raizExpediente;
   const { rutas: rutasUtil } = await import('../rutas.js');
-  if (!rutasUtil.dentroDe(carpetaDestino, raizExpediente)) {
+  const comprobada = expedientes.expedienteDeCarpeta(raizExpediente);
+  const coincide = comprobada.ok && rutasUtil.claveNombre(comprobada.expediente) === rutasUtil.claveNombre(expediente);
+  const raizLegada = !comprobada.ok && comprobada.motivo === 'raiz' && comprobada.raiz === expediente;
+  if ((!coincide && !raizLegada) || !rutasUtil.dentroDe(rutaReal(carpetaDestino), rutaReal(raizExpediente))) {
     return fail('La subcarpeta indicada se sale de la carpeta del expediente.', { motivo: 'destino_invalido' });
   }
   const destinoLegible = partes.length ? `${expediente}/${partes.join('/')}` : expediente;

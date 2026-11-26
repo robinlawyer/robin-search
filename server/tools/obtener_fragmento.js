@@ -53,21 +53,21 @@ export async function handler(args) {
   const expediente = gate.expediente;
 
   const meta = await store.getChunk(docId, chunkId);
-  if (!meta) return fail('Fragmento no encontrado.', { doc_id: docId, chunk_id: chunkId });
+  if (!meta) {
+    if (expedientes.esSeleccionDeSubcarpetas(expediente)) return fail(expedientes.FUERA_DE_SELECCION);
+    return fail('Fragmento no encontrado.', { doc_id: docId, chunk_id: chunkId });
+  }
+  // Barrera de aislamiento: un (doc_id, chunk_id) de otro expediente no devuelve texto.
+  const expChunk = meta.expediente || expedienteForLogicalPath(meta.rutaRelativa);
+  if (!expedientes.perteneceA(meta.rutaRelativa, expediente)) {
+    return fail(expedientes.FUERA_DE_SELECCION);
+  }
+
   // Borrado del disco y aún sin retirar del índice: no se sirve (search/en-disco.js).
   if (await retiradoDelDisco(docId, meta)) {
     return fail(AVISO_RETIRADO, { doc_id: docId, chunk_id: chunkId, retirado_del_disco: true });
   }
 
-  // Barrera de aislamiento: un (doc_id, chunk_id) de otro expediente no devuelve texto.
-  const expChunk = meta.expediente || expedienteForLogicalPath(meta.rutaRelativa);
-  if (!expedientes.enAmbito(expChunk, expediente)) {
-    return fail(
-      `Ese fragmento pertenece a otro expediente ("${expChunk}"), no al expediente activo ` +
-        `(${expedientes.etiqueta(expediente)}).`,
-      { doc_id: docId, chunk_id: chunkId, expediente_activo: expediente },
-    );
-  }
 
   return ok({
     doc_id: docId,

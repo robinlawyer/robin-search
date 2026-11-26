@@ -17,6 +17,7 @@
 // Todo el trabajo (eventos y re-escaneos) se serializa en una única cadena para que dos
 // mecanismos no escriban a la vez en el registro ni solapen embeddings.
 
+import { esCarpetaDeEscritos } from '../escritos.js';
 import chokidar from 'chokidar';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -244,7 +245,7 @@ function enqueue(absPath, tipo) {
 
 // ¿Se ignora esta ruta? Datos de RobinSearch y todo lo oculto (cualquier segmento con «.»).
 function ignorada(abs, raiz) {
-  if (rutas.dentroDe(abs, config.dataDir)) return true;
+  if (rutas.dentroDe(abs, config.dataDir) || esCarpetaDeEscritos(abs)) return true;
   const rel = raiz ? rutas.relativaDentro(abs, raiz) : null;
   const segs = rel ? rel.split(path.sep) : [path.basename(abs)];
   return segs.some((s) => s.startsWith('.'));
@@ -465,7 +466,7 @@ export function startWatcher() {
       // Los ficheros que no se indexan ni se vigilan: en Linux cada uno gasta un descriptor de
       // inotify, y una carpeta de despacho tiene miles de ficheros que no son documentos.
       ignored: (p, stats) =>
-        rutas.dentroDe(p, config.dataDir)
+        (rutas.dentroDe(p, config.dataDir) || esCarpetaDeEscritos(p))
         || path.basename(p).startsWith('.')
         || Boolean(stats?.isFile?.() && !isSupported(p)),
     });

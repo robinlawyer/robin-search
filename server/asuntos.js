@@ -25,13 +25,16 @@
 // y, para que el abogado lo pueda leer sin Claude, en <dataDir>/asuntos/<id>/ficha.md y
 // decisiones.md. Nada de esto sale del ordenador.
 
+import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { config, ensureDataDirs, expedienteForLogicalPath } from './config.js';
+import { config, ensureDataDirs } from './config.js';
 import { log } from './logger.js';
 import { conCerrojoDeFichero, escribirAtomico, escribirJson, leerJson } from './persistencia.js';
 import * as registry from './indexer/registry.js';
 import * as expedientes from './expedientes.js';
+import { carpetaDeAsunto, escribirDocxExclusivo, generarDocx, nombreEscrito, rutaReal } from './escritos.js';
+import { rutas } from './rutas.js';
 
 export const FASES = [
   'Entrada',
@@ -99,12 +102,24 @@ function conAlmacen(fn) {
     const datos = cargar();
     const out = fn(datos);
     if (out?.guardar !== false) {
-      escribirJson(rutaFichero(), datos, { bak: true, indent: 2 });
+      try {
+        escribirJson(rutaFichero(), datos, { bak: true, indent: 2, mode: 0o600 });
+      } catch (err) {
+        if (out?.fichero_nuevo) {
+          try { fs.unlinkSync(out.fichero_nuevo); } catch { /* se conserva el error de guardado */ }
+        }
+        throw err;
+      }
       for (const id of out?.tocados || []) espejo(datos.asuntos[id]);
     }
     return out?.resultado ?? out;
   });
 }
+
+const DEDUCCION = 'Deducción de Robin, sin confirmar por el abogado';
+
+const huellaDocx = (contenido) => createHash('sha256').update(contenido).digest('hex');
+const mismoId = (a, b) => typeof b === 'string' && a.normalize('NFC') === b.normalize('NFC');
 
 const ahora = () => new Date().toISOString();
 const texto = (v) => (typeof v === 'string' ? v.trim() : '');
@@ -163,9 +178,9 @@ function normPlazos(lista) {
   });
 }
 
-function normEscritos(lista, previos, hayDecision) {
+function normEscritos(lista, asunto, decision) {
   if (!Array.isArray(lista)) throw new Error('escritos debe ser una lista');
-  const antes = new Map((previos || []).map((e) => [e.titulo, e]));
+  const antes = new Map((asunto?.escritos || []).map((e) => [e.titulo, e]));
   return lista.map((e, i) => {
     const titulo = texto(e?.titulo);
     if (!titulo) throw new Error(`escritos[${i}] necesita "titulo"`);
@@ -174,17 +189,34 @@ function normEscritos(lista, previos, hayDecision) {
       throw new Error(`escritos[${i}].estado debe ser uno de ${ESTADOS_ESCRITO.join(', ')}`);
     }
     const previo = antes.get(titulo);
-    if (estado !== 'borrador' && estado !== previo?.estado && !hayDecision) {
+    if (estado !== 'borrador' && estado !== previo?.estado && !decision) {
       throw new Error(
         `El escrito "${titulo}" no puede pasar a "${estado}" sin la decisión del abogado: ` +
           'pásala en "decision" con sus palabras (validar o enviar es suyo, no de Robin).',
       );
     }
+    const version = e.version ?? previo?.version ?? 1;
+    if (!Number.isSafeInteger(version) || version < 1) throw new Error('La versión debe ser un entero positivo.');
+    if (previo && version < previo.version) throw new Error('La versión de un escrito no puede retroceder.');
+    if (estado !== 'borrador' && version !== previo?.version) {
+      throw new Error('Toda versión nueva nace como borrador. Guarda el DOCX antes de validarla.');
+    }
+    const guardada = (asunto?.versiones_guardadas || []).find((v) => v.titulo === titulo && v.version === version);
+    if (estado === 'validado' && (previo?.estado !== estado || (decision && !guardada?.validacion))) {
+      if (!guardada) throw new Error('Guarda esta versión del escrito antes de validarla.');
+      const sha256 = huellaDocx(leerDocxGuardado(guardada));
+      if (guardada.sha256 && guardada.sha256 !== sha256) throw new Error('La huella del DOCX guardado ha cambiado.');
+      guardada.validacion = { fecha: ahora(), origen: 'abogado', decision, sha256 };
+    }
+    if (estado !== 'validado' && guardada) delete guardada.validacion;
+    if (estado === 'enviado' && previo?.estado !== 'validado' && previo?.estado !== 'enviado') {
+      throw new Error('Valida esta versión del escrito antes de enviarla.');
+    }
     return {
       titulo,
-      version: Number.isFinite(Number(e?.version)) ? Number(e.version) : previo?.version ?? 1,
+      version,
       estado,
-      ruta: texto(e?.ruta) || previo?.ruta || null,
+      ruta: (version === previo?.version && previo?.ruta) || texto(e?.ruta) || null,
     };
   });
 }
@@ -198,6 +230,13 @@ function resolverCarpetas(lista) {
   }
   const r = expedientes.resolverVarios(pedidas);
   if (!r.ok) return r;
+  for (const id of r.expedientes) {
+    const ruta = expedientes.rutaAbsoluta(id);
+    const elegida = ruta && expedientes.expedienteDeCarpeta(ruta);
+    if (!elegida?.ok || !mismoId(elegida.expediente, id)) {
+      return { ok: false, error: 'Elige una carpeta de expediente o una de sus subcarpetas.', extra: { motivo: elegida?.motivo ?? 'fuera' } };
+    }
+  }
   return { ok: true, carpetas: r.expedientes };
 }
 
@@ -209,7 +248,7 @@ function entradasDe(carpeta) {
   return registry
     .entries()
     .map(([, e]) => e)
-    .filter((e) => expedientes.enAmbito(e.expediente || expedienteForLogicalPath(e.rutaRelativa), carpeta));
+    .filter((e) => expedientes.perteneceA(e.rutaRelativa, carpeta));
 }
 
 function instantanea(carpetas) {
@@ -252,7 +291,9 @@ function cambiosEntre(previa, actual) {
       if (!a) nuevos.push(d.r);
       else if (a.s !== d.s || a.m !== d.m) modificados.push(d.r);
     }
-    const retirados = Object.entries(antes).filter(([id]) => !docs[id]).map(([, d]) => d.r);
+    const retirados = Object.entries(antes)
+      .filter(([id, d]) => !docs[id] && expedientes.perteneceA(d.r, carpeta))
+      .map(([, d]) => d.r);
     if (nuevos.length || modificados.length || retirados.length) {
       porCarpeta.push({
         carpeta,
@@ -296,8 +337,11 @@ export function vista(a, { conDecisiones = true } = {}) {
     ...resto,
     fase_director: fase(a.fase_director),
     ultima_indexacion: ultimaIndexacion(a.carpetas_expediente || []),
-    decisiones: conDecisiones ? a.decisiones : undefined,
-    num_decisiones: (a.decisiones || []).length,
+    decisiones: conDecisiones ? (a.decisiones || []).filter((d) => d.origen !== 'robin') : undefined,
+    deducciones_de_robin_sin_confirmar: conDecisiones
+      ? (a.decisiones || []).filter((d) => d.origen === 'robin').map((d) => ({ ...d, aviso: DEDUCCION }))
+      : undefined,
+    num_decisiones: (a.decisiones || []).filter((d) => d.origen !== 'robin').length,
     metricas: metricas(a),
     activo: _activo === a.asunto_id,
   };
@@ -328,7 +372,7 @@ function espejo(a) {
   if (!a) return;
   try {
     const dir = carpetaEspejo(a.asunto_id);
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     const l = [];
     l.push(`# ${a.nombre}`, '');
     l.push(`- Identificador: ${a.asunto_id}`);
@@ -353,11 +397,15 @@ function espejo(a) {
     l.push(`- Mensajes que escribió el abogado por su cuenta: ${m.prompts_abogado} (en ${m.puertas_con_dato_de_prompts} puertas con dato)`);
     l.push(`- Correcciones en las puertas: ${m.correcciones_en_puertas}`);
     l.push(`- Minutos hasta el plan validado: ${m.minutos_hasta_plan_validado ?? '—'}`);
+    l.push('', '## Deducciones de Robin, sin confirmar por el abogado', '');
+    for (const x of (a.decisiones || []).filter((d) => d.origen === 'robin')) {
+      l.push(`- ${x.fecha} · ${x.decision}`);
+    }
     l.push('', 'Generado por RobinSearch. Las decisiones están en decisiones.md.', '');
     escribirAtomico(path.join(dir, 'ficha.md'), l.join('\n'));
 
     const d = [`# Decisiones — ${a.nombre}`, '', 'Registro de solo añadir: cada decisión del abogado en cada puerta, con su fecha.', ''];
-    for (const x of a.decisiones || []) {
+    for (const x of (a.decisiones || []).filter((d) => d.origen !== 'robin')) {
       d.push(`## ${x.fecha} · fase ${x.fase}. ${FASES[x.fase] || ''}`, '');
       d.push(`- Puerta: ${x.puerta || '—'}`);
       d.push(`- Decisión del abogado: ${x.decision}`);
@@ -365,6 +413,10 @@ function espejo(a) {
       if (x.prompts_abogado != null) d.push(`- Mensajes del abogado por su cuenta desde la puerta anterior: ${x.prompts_abogado}`);
       if (x.correccion != null) d.push(`- ¿Corrigió a Robin en esta puerta?: ${x.correccion ? 'sí' : 'no'}`);
       d.push('');
+    }
+    d.push('## Deducciones de Robin, sin confirmar por el abogado', '');
+    for (const x of (a.decisiones || []).filter((entrada) => entrada.origen === 'robin')) {
+      d.push(`- ${x.fecha} · ${x.decision}${x.efecto ? ` · ${x.efecto}` : ''}`);
     }
     escribirAtomico(path.join(dir, 'decisiones.md'), d.join('\n'));
   } catch (err) {
@@ -464,7 +516,7 @@ export function crear(campos) {
 }
 
 // Campos que el director puede escribir sin cambiar de fase.
-function camposEditables(campos, previo, hayDecision) {
+function camposEditables(campos, previo, decision) {
   const out = {};
   if ('nombre' in campos && texto(campos.nombre)) out.nombre = texto(campos.nombre);
   if ('orden' in campos) {
@@ -480,7 +532,7 @@ function camposEditables(campos, previo, hayDecision) {
   }
   if ('hito_procesal' in campos) out.hito_procesal = normHito(campos.hito_procesal);
   if ('plazos' in campos) out.plazos = normPlazos(campos.plazos);
-  if ('escritos' in campos) out.escritos = normEscritos(campos.escritos, previo?.escritos, hayDecision);
+  if ('escritos' in campos) out.escritos = normEscritos(campos.escritos, previo, decision);
   if ('puerta_pendiente' in campos) out.puerta_pendiente = texto(campos.puerta_pendiente) || null;
   return out;
 }
@@ -497,14 +549,15 @@ export async function activar(id, { fijarSeleccion }) {
   if (!c.ok) {
     return {
       ok: false,
-      error:
-        `Alguna carpeta del asunto ya no está entre lo vigilado (${c.error}) Pregunta al abogado ` +
-        'dónde está ahora y corrígela con accion="actualizar" y "carpetas_expediente".',
+      error: 'Una carpeta del asunto ya no está disponible, actualiza sus carpetas con ficha_asunto.',
       extra: c.extra,
     };
   }
   const sel = await fijarSeleccion(c.carpetas);
   if (!sel.ok) return sel;
+  if (JSON.stringify(expedientes.getActivos()) !== JSON.stringify(c.carpetas)) {
+    return { ok: false, error: 'La selección cambió durante la apertura, vuelve a activar el asunto.' };
+  }
   _activo = b.asunto.asunto_id;
 
   const actual = instantanea(c.carpetas);
@@ -555,34 +608,38 @@ export async function actualizar(id, campos, { fijarSeleccion }) {
     };
   }
   const decision = texto(campos?.decision);
-  let cambios;
-  try {
-    cambios = camposEditables(campos || {}, b.asunto, Boolean(decision));
-  } catch (err) {
-    return { ok: false, error: err.message };
-  }
+  const origen = campos?.origen ?? 'abogado';
+  if (!['abogado', 'robin'].includes(origen)) return { ok: false, error: 'Origen de decisión no válido.' };
   let carpetas = null;
   if ('carpetas_expediente' in (campos || {})) {
     const c = resolverCarpetas(campos.carpetas_expediente);
     if (!c.ok) return c;
     carpetas = c.carpetas;
   }
-  if (!Object.keys(cambios).length && !carpetas) {
-    return { ok: false, error: 'No se ha indicado ningún campo que cambiar.' };
-  }
   const asunto = conAlmacen((d) => {
     const a = d.asuntos[b.asunto.asunto_id];
+    const cambios = camposEditables(campos || {}, a, origen === 'abogado' ? decision : null);
+    if (!Object.keys(cambios).length && !carpetas) throw new Error('No se ha indicado ningún campo que cambiar.');
+    const previos = new Map((a.escritos || []).map((e) => [e.titulo, e.version]));
+    const revisiones = (cambios.escritos || []).filter((e) => e.version > previos.get(e.titulo));
+    if (revisiones.length && !decision) {
+      throw new Error('Subir la versión exige "decision" con los cambios que pidió el abogado o la explicación de la corrección de Robin.');
+    }
     Object.assign(a, cambios);
     if (carpetas) a.carpetas_expediente = carpetas;
     a.actualizado_en = ahora();
     if (decision) {
-      a.decisiones.push({
-        fecha: a.actualizado_en,
-        fase: a.fase_director,
-        puerta: a.puerta_pendiente,
-        decision,
-        efecto: `Actualizados: ${[...Object.keys(cambios), ...(carpetas ? ['carpetas_expediente'] : [])].join(', ')}`,
-      });
+      for (const escrito of revisiones.length ? revisiones : [null]) {
+        a.decisiones.push({
+          fecha: a.actualizado_en,
+          fase: a.fase_director,
+          puerta: escrito ? PUERTAS[3] : a.puerta_pendiente,
+          decision,
+          origen,
+          efecto: escrito ? `${escrito.titulo} · v${escrito.version}` : `Actualizados: ${[...Object.keys(cambios), ...(carpetas ? ['carpetas_expediente'] : [])].join(', ')}`,
+          ...(escrito ? { correccion: origen === 'abogado' } : {}),
+        });
+      }
     }
     return { tocados: [a.asunto_id], resultado: a };
   });
@@ -595,7 +652,8 @@ export async function actualizar(id, campos, { fijarSeleccion }) {
 }
 
 // La única vía para cambiar de fase: la decisión del abogado queda registrada.
-export function resolverPuerta(id, { decision, fase_siguiente, puerta_siguiente, riesgos_aceptados, motivo_reapertura, prompts_abogado, correccion }) {
+export function resolverPuerta(id, { decision, puerta, fase_siguiente, puerta_siguiente, riesgos_aceptados, motivo_reapertura, prompts_abogado, correccion, origen = 'abogado' }) {
+  if (origen !== 'abogado') return { ok: false, error: 'Solo una decisión del abogado puede resolver la puerta.' };
   const dec = texto(decision);
   if (!dec) {
     return {
@@ -605,7 +663,7 @@ export function resolverPuerta(id, { decision, fase_siguiente, puerta_siguiente,
         'no resuelve una puerta por él.',
     };
   }
-  const n = Number(fase_siguiente);
+  const n = fase_siguiente;
   if (!Number.isInteger(n) || n < 0 || n >= FASES.length) {
     return { ok: false, error: `"fase_siguiente" debe ser un número de 0 a ${FASES.length - 1} (${FASES.map((f, i) => `${i} ${f}`).join(', ')}).` };
   }
@@ -616,12 +674,19 @@ export function resolverPuerta(id, { decision, fase_siguiente, puerta_siguiente,
     const a = d.asuntos[b.asunto.asunto_id];
     const t = ahora();
     const reabre = n < a.fase_director;
+    const motivo = texto(motivo_reapertura);
+    if (!a.puerta_pendiente || (puerta !== undefined && texto(puerta) !== a.puerta_pendiente)) {
+      throw new Error('La decisión debe corresponder a la puerta pendiente.');
+    }
+    if (!reabre && n !== a.fase_director + 1) throw new Error('Solo se puede avanzar a la fase siguiente.');
+    if (reabre && !motivo) throw new Error('Reabrir una fase exige "motivo_reapertura".');
     const entrada = {
       fecha: t,
       fase: a.fase_director,
       puerta: a.puerta_pendiente,
       decision: dec,
-      efecto: n === a.fase_director ? 'Sigue en la misma fase' : `${reabre ? 'Reabre' : 'Pasa a'} la fase ${n} (${FASES[n]})`,
+      origen,
+      efecto: `${reabre ? 'Reabre' : 'Pasa a'} la fase ${n} (${FASES[n]})`,
       // Lo que Juan pide medir desde el primer asunto: cuántos mensajes tuvo que escribir el
       // abogado por su cuenta (no las respuestas a una pregunta de Robin) y si corrigió en la puerta.
       ...(Number.isInteger(Number(prompts_abogado)) && Number(prompts_abogado) >= 0 ? { prompts_abogado: Number(prompts_abogado) } : {}),
@@ -634,7 +699,7 @@ export function resolverPuerta(id, { decision, fase_siguiente, puerta_siguiente,
     if (reabre) {
       a.cambios_detectados = [
         ...(a.cambios_detectados || []),
-        { fecha: t, cambio: texto(motivo_reapertura) || dec, paso_reabierto: n },
+        { fecha: t, cambio: motivo, paso_reabierto: n },
       ];
     }
     a.fase_director = n;
@@ -645,7 +710,8 @@ export function resolverPuerta(id, { decision, fase_siguiente, puerta_siguiente,
 }
 
 // Una decisión que no cambia de fase (la vía procesal antes de redactar, un destinatario…).
-export function anotarDecision(id, { decision, puerta }) {
+export function anotarDecision(id, { decision, puerta, origen = 'abogado' }) {
+  if (!['abogado', 'robin'].includes(origen)) return { ok: false, error: 'Origen de decisión no válido.' };
   const dec = texto(decision);
   if (!dec) return { ok: false, error: 'Falta "decision": lo que ha decidido el abogado, con sus palabras.' };
   const datos = cargar();
@@ -653,10 +719,106 @@ export function anotarDecision(id, { decision, puerta }) {
   if (!b.ok) return b;
   return conAlmacen((d) => {
     const a = d.asuntos[b.asunto.asunto_id];
-    const entrada = { fecha: ahora(), fase: a.fase_director, puerta: texto(puerta) || a.puerta_pendiente, decision: dec };
+    const entrada = { fecha: ahora(), fase: a.fase_director, puerta: texto(puerta) || a.puerta_pendiente, decision: dec, origen };
     a.decisiones.push(entrada);
     a.actualizado_en = entrada.fecha;
-    return { tocados: [a.asunto_id], resultado: { ok: true, decision_registrada: entrada, num_decisiones: a.decisiones.length } };
+    return { tocados: [a.asunto_id], resultado: origen === 'robin'
+      ? { ok: true, deduccion_registrada: { ...entrada, aviso: DEDUCCION } }
+      : { ok: true, decision_registrada: entrada, num_decisiones: a.decisiones.filter((d) => d.origen !== 'robin').length } };
+  });
+}
+
+export function guardarEscrito(id, { titulo, version, contenido, decision, origen = 'abogado' }) {
+  titulo = texto(titulo);
+  if (!titulo || !texto(contenido)) throw new Error('Indica el título y el contenido del escrito.');
+  if (!['abogado', 'robin'].includes(origen)) throw new Error('Origen de decisión no válido.');
+  const nombre = nombreEscrito(titulo, version);
+  return conAlmacen((datos) => {
+    const b = buscar(datos, id);
+    if (!b.ok) return { guardar: false, resultado: b };
+    const a = b.asunto;
+    const escrito = a.escritos.find((e) => e.titulo === titulo);
+    if (a.versiones_guardadas?.some((e) => e.titulo === titulo && e.version === version)) {
+      throw new Error('Ya existe esa versión del escrito.');
+    }
+    if (escrito && version > escrito.version && !texto(decision)) {
+      throw new Error('Subir la versión exige "decision" con los cambios solicitados o la corrección de Robin.');
+    }
+    const { carpeta, alternativa } = carpetaDeAsunto(a);
+    const dir = path.join(carpeta, 'Escritos');
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (rutaReal(dir) !== path.join(rutaReal(carpeta), 'Escritos')) throw new Error('La carpeta Escritos apunta a otra ubicación.');
+    const ruta = path.join(dir, nombre);
+    const docx = generarDocx(contenido);
+    try {
+      escribirDocxExclusivo(ruta, docx);
+    } catch (err) {
+      if (err.code === 'EEXIST') throw new Error('Ya existe esa versión del escrito.');
+      throw err;
+    }
+    a.carpeta_escritos = carpeta;
+    (a.versiones_guardadas ??= []).push({ titulo, version, ruta, sha256: huellaDocx(docx) });
+    a.actualizado_en = ahora();
+    if (!escrito) a.escritos.push({ titulo, version, ruta, estado: 'borrador' });
+    else if (version >= escrito.version) {
+      if (version > escrito.version) {
+        a.decisiones.push({
+          fecha: a.actualizado_en, fase: a.fase_director, puerta: PUERTAS[3],
+          decision: texto(decision), origen, correccion: origen === 'abogado',
+          efecto: `${titulo} · v${version}`,
+        });
+      }
+      Object.assign(escrito, { version, ruta, estado: 'borrador' });
+    }
+    return { tocados: [a.asunto_id], fichero_nuevo: ruta, resultado: {
+      ok: true, ruta, carpeta_asunto: carpeta, asunto: vista(a),
+      ...(alternativa ? { aviso: 'El escrito se guardó en una ubicación alternativa fuera de las carpetas vigiladas.' } : {}),
+    } };
+  });
+}
+
+function leerDocxGuardado(guardada) {
+  if (fs.lstatSync(guardada.ruta).isSymbolicLink()) throw new Error('El escrito guardado es un enlace.');
+  const real = rutaReal(guardada.ruta);
+  if (config.roots.some((raiz) => rutas.bajoPrefijoLogico(real, rutaReal(raiz.path)))) {
+    throw new Error('El escrito de origen ha quedado dentro de una carpeta vigilada.');
+  }
+  return fs.readFileSync(real);
+}
+
+export function copiarAlExpediente(id, { titulo, version, carpeta_destino, decision, origen = 'abogado' }) {
+  if (!texto(decision) || origen !== 'abogado') throw new Error('La copia exige la confirmación expresa del abogado para esa versión y carpeta.');
+  titulo = texto(titulo);
+  const nombre = nombreEscrito(titulo, version);
+  return conAlmacen((datos) => {
+    const b = buscar(datos, id);
+    if (!b.ok) return { guardar: false, resultado: b };
+    const a = b.asunto;
+    const elegida = a.carpetas_expediente.find((c) => mismoId(c, carpeta_destino));
+    const dir = elegida && expedientes.rutaAbsoluta(elegida);
+    const comprobada = dir && expedientes.expedienteDeCarpeta(dir);
+    if (!comprobada?.ok || !mismoId(comprobada.expediente, elegida)) {
+      throw new Error('Elige una carpeta de destino del asunto que exista en disco.');
+    }
+    const guardada = (a.versiones_guardadas || []).find((e) => e.titulo === titulo && e.version === version);
+    if (!guardada) throw new Error('Esa versión del escrito no está guardada en la ficha.');
+    if (guardada.validacion?.origen !== 'abogado' || !texto(guardada.validacion.decision)) {
+      throw new Error('Esa versión debe estar validada por el abogado.');
+    }
+    const contenido = leerDocxGuardado(guardada);
+    const sha256 = huellaDocx(contenido);
+    if (sha256 !== guardada.validacion.sha256) throw new Error('La huella del DOCX validado ha cambiado.');
+    const ruta = path.join(rutaReal(dir), nombre);
+    try {
+      escribirDocxExclusivo(ruta, contenido);
+    } catch (err) {
+      if (err.code === 'EEXIST') throw new Error('Ya existe esa versión en la carpeta de destino.');
+      throw err;
+    }
+    a.actualizado_en = ahora();
+    a.decisiones.push({ fecha: a.actualizado_en, fase: a.fase_director, puerta: 'Copiar escrito al expediente',
+      decision: texto(decision), origen, sha256, efecto: `Copia de ${titulo} v${version} a ${elegida}` });
+    return { tocados: [a.asunto_id], fichero_nuevo: ruta, resultado: { ok: true, ruta, sha256, asunto: vista(a) } };
   });
 }
 

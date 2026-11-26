@@ -92,8 +92,7 @@ const ficherosDe = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir) : []);
   expedientes.setActivo(null);
   const r = datos(await archivarCorreo.handler({ uid: conPdf, confirmar: true }));
   check('sin expediente activo no archiva: lo pide', r.error && r.motivo === 'sin_expediente', r.motivo || 'sin error');
-  check('y dice cuáles hay para elegir',
-    (r.expedientes_disponibles || []).some((x) => /Pérez/.test(x)), JSON.stringify(r.expedientes_disponibles));
+  check('el error no enumera los expedientes del despacho', !r.expedientes_disponibles);
   check('y no ha escrito nada en el expediente', ficherosDe(COMUNICACIONES).length === 0);
 }
 

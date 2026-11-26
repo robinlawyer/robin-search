@@ -5,7 +5,6 @@
 // se ha revisado lo lleva el servidor en disco, no la conversación, así que el barrido de un
 // expediente grande sobrevive a cerrar Claude y se reanuda donde iba.
 
-import { expedienteForLogicalPath } from '../config.js';
 import * as store from '../search/store.js';
 import * as registry from '../indexer/registry.js';
 import * as expedientes from '../expedientes.js';
@@ -47,8 +46,7 @@ export const definition = {
 // aislamiento por expediente igual que obtener_documento.
 async function textoVentana(v, expediente) {
   const entry = registry.porDocId(v.doc_id);
-  const expDoc = entry ? entry.expediente || expedienteForLogicalPath(entry.rutaRelativa) : null;
-  if (entry && !expedientes.enAmbito(expDoc, expediente)) return null;
+  if (entry && !expedientes.perteneceA(entry.rutaRelativa, expediente)) return null;
 
   const chunks = await store.getDocChunks(v.doc_id);
   // Borrado del disco y aún sin retirar del índice: no se sirve su texto (search/en-disco.js).
@@ -56,8 +54,7 @@ async function textoVentana(v, expediente) {
     return { texto: '', paginas: null, fichero: null, retirado_del_disco: true, aviso: AVISO_RETIRADO };
   }
   if (chunks.length === 0) return { texto: '', paginas: null, fichero: null };
-  const expChunk = chunks[0].expediente || expedienteForLogicalPath(chunks[0].rutaRelativa);
-  if (!expedientes.enAmbito(expChunk, expediente)) return null;
+  if (!expedientes.perteneceA(chunks[0].rutaRelativa, expediente)) return null;
 
   const seleccion = chunks.slice(v.desde, v.hasta);
   let texto = '';
@@ -126,11 +123,7 @@ export async function handler(args) {
 
   const contenido = await textoVentana(v, expediente);
   if (contenido === null) {
-    return fail(
-      `La ventana pendiente pertenece a otro expediente ("${v.ruta_relativa}"). ` +
-        'Vuelve a lanzar el indexado; el índice y el registro no cuadran.',
-      progreso,
-    );
+    return fail(expedientes.FUERA_DE_SELECCION);
   }
 
   return ok({

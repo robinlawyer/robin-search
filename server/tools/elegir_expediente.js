@@ -11,9 +11,9 @@
 // «pendiente» y la siguiente llamada recoge la misma elección (no abre otra ventana).
 
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { ok, fail } from './util.js';
 import { config } from '../config.js';
-import { state } from '../state.js';
 import * as expedientes from '../expedientes.js';
 import { fijarSeleccion } from '../seleccion.js';
 import { elegirCarpetas, admiteVarias } from '../dialogo-carpeta.js';
@@ -23,8 +23,8 @@ const ESPERA_DIALOGO_MS = Number(process.env.ROBIN_ESPERA_DIALOGO_MS) || 45000;
 // Una elección que nadie recoge (la conversación se fue a otra cosa) caduca: no se aplica horas después.
 const CADUCIDAD_ELECCION_MS = 10 * 60 * 1000;
 
-let enCurso = null; // { promesa, opciones, desde }
-let sinRecoger = null; // { resultado, opciones, hasta }
+let enCurso = null;
+const aperturas = new Map();
 
 export const definition = {
   name: 'elegir_expediente',
@@ -35,14 +35,18 @@ export const definition = {
     'el que elija. Úsala cuando haya que saber en qué expediente trabajar y el abogado no haya dado ' +
     'un nombre: al empezar una conversación nueva sobre sus documentos o cuando diga «Hola Robin» ' +
     'ya configurado. Avísale ANTES en una frase («te abro la ventana para que elijas la carpeta»). ' +
-    'Solo acepta carpetas que RobinSearch vigila y tiene indexadas. Con "varias": true puede ' +
-    'elegir varias carpetas a la vez (en Windows, de una en una con "anadir": true). Si devuelve ' +
-    '"pendiente", la ventana sigue abierta: vuelve a llamarla para recoger la elección. Si la ' +
-    'ventana no se puede abrir o el abogado la cierra, enséñale la lista expedientes_disponibles ' +
-    'y fija el que diga con establecer_expediente_activo.',
+    'Acepta carpetas de expediente vigiladas y sus subcarpetas. Con "varias": true puede ' +
+    'elegir varias carpetas a la vez (en Windows, de una en una con "anadir": true y "seleccion_base"). Si devuelve ' +
+    '"pendiente", vuelve a llamarla con el mismo "apertura_id" para recoger la elección. Si la ' +
+    'ventana se cierra, ofrece estado_servidor con listar_expedientes: true si el abogado pide ver las opciones.',
   inputSchema: {
     type: 'object',
     properties: {
+      apertura_id: { type: 'string', description: 'Identificador devuelto por la ventana pendiente de esta conversación.' },
+      seleccion_base: {
+        description: 'Con anadir, los expedientes que esta conversación quiere ampliar (el valor previo de expediente_activo).',
+        anyOf: [{ type: 'string' }, { type: 'array', items: { type: 'string' } }],
+      },
       varias: {
         type: 'boolean',
         description: 'Permitir elegir varias carpetas a la vez (expedientes separados para el mismo trabajo).',
@@ -50,7 +54,7 @@ export const definition = {
       },
       anadir: {
         type: 'boolean',
-        description: 'Sumar lo elegido a los expedientes ya seleccionados en vez de sustituirlos.',
+        description: 'Sumar lo elegido a los expedientes indicados en seleccion_base.',
         default: false,
       },
     },
@@ -81,27 +85,19 @@ function carpetaInicial() {
   return null;
 }
 
-function disponibles() {
-  return expedientes.catalogo()
-    .filter((e) => e.documentos > 0)
-    .map((e) => ({ expediente: e.expediente, documentos: e.documentos }));
-}
-
 function abrir(opciones) {
-  const ficha = { opciones, desde: Date.now() };
+  const ficha = { id: randomUUID(), opciones };
+  aperturas.set(ficha.id, ficha);
+  enCurso = ficha;
   ficha.promesa = elegirCarpetas({
     inicial: carpetaInicial(),
     titulo: opciones.varias ? 'RobinSearch — elige las carpetas de los expedientes' : 'RobinSearch — elige la carpeta del expediente',
     varias: opciones.varias && admiteVarias(),
-  }).then((resultado) => {
-    // Si la llamada que la abrió ya contestó «pendiente», la elección espera a la siguiente.
-    if (enCurso === ficha) {
-      enCurso = null;
-      sinRecoger = { resultado, opciones, hasta: Date.now() + CADUCIDAD_ELECCION_MS };
-    }
-    return resultado;
+  }).catch((err) => ({ estado: 'error', detalle: String(err) })).finally(() => {
+    enCurso = null;
+    ficha.hasta = Date.now() + CADUCIDAD_ELECCION_MS;
+    ficha.caducidad = setTimeout(() => aperturas.delete(ficha.id), CADUCIDAD_ELECCION_MS).unref();
   });
-  enCurso = ficha;
   return ficha;
 }
 
@@ -109,20 +105,11 @@ async function aplicar(resultado, opciones) {
   if (resultado.estado === 'cancelado') {
     return ok({
       cancelado: true,
-      expediente_activo: expedientes.getActivo(),
-      mensaje:
-        'El abogado ha cerrado la ventana sin elegir. Pregúntale en qué expediente quiere trabajar ' +
-        '(lista abajo) y fíjalo con establecer_expediente_activo.',
-      expedientes_disponibles: disponibles(),
+      mensaje: 'Ventana cerrada sin elegir carpeta.',
     });
   }
   if (resultado.estado === 'error') {
-    return fail(
-      'No se ha podido abrir la ventana de carpetas en este ordenador. Enséñale al abogado la ' +
-        'lista de expedientes (numerada, para que conteste con el número) y fija el que diga con ' +
-        'establecer_expediente_activo.',
-      { motivo: resultado.motivo, detalle: resultado.detalle, expedientes_disponibles: disponibles() },
-    );
+    return fail('No se ha podido abrir la ventana de carpetas.', { motivo: resultado.motivo, detalle: resultado.detalle });
   }
 
   const elegidos = [];
@@ -140,62 +127,28 @@ async function aplicar(resultado, opciones) {
       continue;
     }
     if (!r.ok && r.motivo === 'raiz') {
-      // La carpeta vigilada misma. Puede ser la de UN caso con sus piezas en subcarpetas, o la
-      // madre con todos los clientes: desde aquí no se distingue, así que no se fija y se pregunta.
-      // Si además tiene documentos sueltos, es un expediente por sí misma y se puede fijar por su
-      // nombre una vez confirmado.
-      const fijable = expedientes.nombresConocidos().includes(r.raiz);
       rechazados.push({
         carpeta: nombre,
-        motivo: fijable
-          ? 'Es la carpeta de arriba: abarca varias carpetas que RobinSearch trata como expedientes ' +
-            'distintos (lista en "contiene"). Pregúntale al abogado si son piezas de UN mismo asunto ' +
-            `(entonces fíjala con establecer_expediente_activo y expediente="${r.raiz}") o clientes ` +
-            'distintos (entonces que elija la carpeta del caso, o varias si son del mismo trabajo).'
-          : 'Es la carpeta que contiene los expedientes, no un expediente: juntaría a todos los ' +
-            'clientes. Que elija la carpeta del caso (o varias, si son del mismo trabajo).',
-        necesita_confirmacion: fijable,
-        contiene: r.contiene,
-      });
-      continue;
-    }
-    const cuenta = expedientes.contadoresAmbito(r.expediente);
-    if (cuenta.documentos === 0) {
-      rechazados.push({
-        carpeta: nombre,
-        expediente: r.expediente,
-        motivo: state.estado === 'indexando'
-          ? 'Todavía no está indexada: RobinSearch la está indexando ahora. Puede elegirse en cuanto termine (progreso en estado_servidor).'
-          : 'No tiene documentos indexados (está vacía o sus ficheros no son de un tipo que RobinSearch lea).',
+        motivo: 'raiz',
+        mensaje: 'Elige una carpeta de expediente o una de sus subcarpetas.',
       });
       continue;
     }
     elegidos.push({ ...r, carpeta: nombre });
   }
 
-  if (!elegidos.length) {
-    return fail(
-      resultado.rutas.length
-        ? 'Lo elegido no se puede usar como expediente. Explícale al abogado el motivo y vuelve a abrir la ventana, o fija uno de la lista con establecer_expediente_activo.'
-        : 'No ha llegado ninguna carpeta elegida.',
-      { rechazados, expedientes_disponibles: disponibles() },
-    );
+  if (rechazados.length || !elegidos.length) {
+    return fail('Elige una carpeta de expediente o una de sus subcarpetas.', { rechazados });
   }
 
   const ids = expedientes.normalizarSeleccion(elegidos.map((e) => e.expediente));
-  const f = await fijarSeleccion(ids, { anadir: opciones.anadir === true });
-  if (!f.ok) return fail(f.error, { ...f.extra, expedientes_disponibles: disponibles() });
+  const f = await fijarSeleccion(ids, { base: opciones.base });
+  if (!f.ok) return fail(f.error, f.extra);
 
   const respuesta = { ...f.respuesta };
-  const ampliados = elegidos.filter((e) => !e.exacta);
-  if (ampliados.length) {
-    respuesta.nota_subcarpeta = ampliados
-      .map((e) => `«${e.carpeta}» está dentro del expediente «${e.expediente}»: se ha fijado el expediente entero. Para ceñir una búsqueda a esa parte, usa "subcarpeta" en buscar_documentos.`)
-      .join(' ');
-  }
-  if (rechazados.length) respuesta.rechazados = rechazados;
+  respuesta.nota_subcarpeta = 'Se han fijado las carpetas exactas elegidas.';
   if (opciones.varias && !admiteVarias()) {
-    respuesta.nota_varias = 'En Windows la ventana elige una carpeta cada vez: para sumar otra, vuelve a llamar con "anadir": true.';
+    respuesta.nota_varias = 'En Windows la ventana elige una carpeta cada vez: para sumar otra, vuelve a llamar con "anadir": true y "seleccion_base" igual a "expediente_activo".';
   }
   return ok(respuesta);
 }
@@ -204,25 +157,29 @@ export async function handler(args) {
   const auth = await ensureAuthorized();
   if (!auth.ok) return authPromptResult(auth.loginUrl);
 
-  const opciones = { varias: args?.varias === true, anadir: args?.anadir === true };
-
-  // Una elección hecha después de que la llamada anterior contestara «pendiente».
-  if (sinRecoger) {
-    const s = sinRecoger;
-    sinRecoger = null;
-    if (Date.now() <= s.hasta) return aplicar(s.resultado, s.opciones);
+  let actual;
+  if (args?.apertura_id) {
+    actual = aperturas.get(args.apertura_id);
+    if (!actual || (actual.hasta && Date.now() >= actual.hasta)) {
+      return fail('La elección de esa ventana ya se recogió o ha caducado.');
+    }
+  } else {
+    if (enCurso) return fail('Hay otra ventana de selección abierta. Vuelve a intentarlo cuando se cierre.');
+    if (!(config.roots || []).length) {
+      return fail('RobinSearch no tiene ninguna carpeta de expedientes configurada. El abogado la elige en RobinDesktop → Expedientes.',
+        { motivo: 'sin_carpetas' });
+    }
+    let base = [];
+    if (args?.anadir === true) {
+      if (!expedientes.normalizarSeleccion(args.seleccion_base).length) {
+        return fail('Para añadir una carpeta, indica en "seleccion_base" el expediente_activo anterior de esta conversación.');
+      }
+      const seleccion = expedientes.resolverVarios(args.seleccion_base);
+      if (!seleccion.ok) return fail(seleccion.error, seleccion.extra);
+      base = seleccion.expedientes;
+    }
+    actual = abrir({ varias: args?.varias === true, base });
   }
-
-  if (!(config.roots || []).length) {
-    return fail(
-      'RobinSearch no tiene ninguna carpeta de expedientes configurada. El abogado la elige en ' +
-        'RobinDesktop → Expedientes.',
-      { motivo: 'sin_carpetas' },
-    );
-  }
-
-  // Si ya hay una ventana abierta (la llamada anterior contestó «pendiente»), se espera a ESA.
-  const actual = enCurso || abrir(opciones);
   let tope;
   const SIGUE = Symbol('sigue');
   const r = await Promise.race([
@@ -234,14 +191,15 @@ export async function handler(args) {
   if (r === SIGUE) {
     return ok({
       pendiente: true,
+      apertura_id: actual.id,
       mensaje:
         'La ventana para elegir la carpeta sigue abierta en el ordenador del abogado. Vuelve a ' +
-        'llamar a elegir_expediente para recoger su elección (no abrirá otra ventana). Si dice que ' +
+        'llamar a elegir_expediente con este apertura_id para recoger su elección (no abrirá otra ventana). Si dice que ' +
         'no la ve, puede estar detrás de otras ventanas.',
     });
   }
-  // La resolvió esta misma llamada: no queda nada sin recoger.
-  sinRecoger = null;
+  if (!aperturas.delete(actual.id)) return fail('La elección de esa ventana ya se recogió o ha caducado.');
+  clearTimeout(actual.caducidad);
   return aplicar(r, actual.opciones);
 }
 

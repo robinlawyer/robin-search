@@ -59,7 +59,7 @@ export async function handler(args) {
   const documentos = [];
   for (const e of registry.all()) {
     const exp = e.expediente || expedienteForLogicalPath(e.rutaRelativa);
-    if (!expedientes.enAmbito(exp, expediente)) continue;
+    if (!expedientes.perteneceA(e.rutaRelativa, expediente)) continue;
     // Sin distinguir mayúsculas ni forma Unicode (ver buscar_documentos).
     if (prefijos && !prefijos.some((pr) => rutas.bajoPrefijoLogico(e.rutaRelativa, pr))) continue;
     documentos.push({
