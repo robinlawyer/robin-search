@@ -198,12 +198,17 @@ export function nombresConocidos() {
 // Un candidato del catálogo solo vale si su carpeta sigue en el disco con ese nombre (sin distinguir
 // mayúsculas donde el disco no las distingue): una carpeta renombrada o desaparecida no se cambia
 // por otra (1.14.0). Devuelve el id con el nombre REAL del disco, que es como está en el índice.
-function confirmar(id, conocidos) {
+function confirmar(id, conocidos, { exacto = false } = {}) {
   if (id === EXPEDIENTE_SIN_CARPETA) return { ok: true, expediente: emitir(id), conocidos };
   const carpeta = rutaAbsoluta(id);
   const real = carpeta && expedienteDeCarpeta(carpeta);
   // Los expedientes de ficheros sueltos pueden estar por encima del depth.
   const idReal = real?.ok ? real.expediente : real?.raiz;
+  // Un id del catálogo pedido tal cual: el disco tiene que dar ESE id. Si da otro (un enlace o una
+  // carpeta retirada que ahora resuelve a otra), no vale (revisión de Codex de la fusión, 27-nov).
+  if (exacto) {
+    return idReal === id ? { ok: true, expediente: emitir(id), conocidos } : { ok: false, motivo: 'desconocido', conocidos };
+  }
   if (idReal && rutas.claveNombre(idReal) === rutas.claveNombre(id)) {
     return { ok: true, expediente: emitir(idReal), conocidos };
   }
@@ -219,15 +224,21 @@ function resolverSubcarpeta(crudo, conocidos) {
   const partes = bruto.split('/');
   if (partes.length <= config.expedienteDepth + 1) return null;
   const desconocido = { ok: false, motivo: 'desconocido', conocidos };
-  if (crudo !== crudo.trim() || partes.some((p) => !p || p === '.' || p === '..')) return desconocido;
+  if (partes.some((p) => !p || p === '.' || p === '..')) return desconocido;
   const raiz = config.roots.find((r) => r.name === partes[0]) ||
     config.roots.find((r) => rutas.claveNombre(r.name) === rutas.claveNombre(partes[0]));
   if (!raiz) return desconocido;
   const elegido = expedienteDeCarpeta(path.join(raiz.path, ...partes.slice(1)));
   if (!elegido.ok) return desconocido;
+  // Exacto, con sus espacios: una subcarpeta «Prueba » elegida en la ventana se puede volver a
+  // usar (revisión de Codex de la fusión, 27-nov).
   if (elegido.expediente === bruto) return { ok: true, expediente: emitir(elegido.expediente), exacta: elegido.exacta, conocidos };
+  // Lo que no es exacto: sin espacios alrededor (recortado podría ser otra carpeta), y sin que el id
+  // se haya dado antes — releyendo primero el registro, que otra instancia puede haberlo guardado
+  // (revisión de Codex de la fusión, 27-nov).
+  if (crudo !== crudo.trim()) return desconocido;
   if (rutas.claveNombre(elegido.expediente) !== rutas.claveNombre(bruto)) return desconocido;
-  if (emitidos().has(bruto) || !leerEmitidosDeDisco(emitidos()) || _cautelaHasta > Date.now()) return desconocido;
+  if (!leerEmitidosDeDisco(emitidos()) || emitidos().has(bruto) || _cautelaHasta > Date.now()) return desconocido;
   return { ok: true, expediente: emitir(elegido.expediente), exacta: elegido.exacta, conocidos };
 }
 
@@ -243,7 +254,7 @@ export function resolver(nombre) {
   // puede ser parte de un nombre.
   const original = String(nombre ?? '');
   const crudo = (process.platform === 'win32' ? original.replace(/\\/g, '/') : original).replace(/^\/+|\/+$/g, '');
-  if (crudo.trim() && conocidos.includes(crudo)) return confirmar(crudo, conocidos);
+  if (crudo.trim() && conocidos.includes(crudo)) return confirmar(crudo, conocidos, { exacto: true });
   // Un id de SUBCARPETA (más hondo que el expediente) no está en el catálogo: se confirma en el disco,
   // exacto (ver resolverSubcarpeta).
   const sub = resolverSubcarpeta(crudo, conocidos);
@@ -274,7 +285,7 @@ export function resolver(nombre) {
   if (bruto.includes('/')) {
     const hits = conocidos.filter((c) => c === bruto || igual(c, bruto));
     const exactos = hits.filter((c) => c === bruto);
-    if (exactos.length === 1) return confirmar(exactos[0], conocidos);
+    if (exactos.length === 1) return confirmar(exactos[0], conocidos, { exacto: true });
     if (hits.length === 1) return confirmar(hits[0], conocidos);
     if (hits.length > 1) return { ok: false, motivo: 'ambiguo', candidatos: hits, conocidos };
     return { ok: false, motivo: 'desconocido', conocidos };
@@ -400,6 +411,12 @@ export function setActivo(expediente) {
 // Cada apertura conserva sus carpetas aunque otra conversación cambie el activo.
 const selecciones = new Map();
 
+// La selección guardada de un seleccion_id (null si no existe).
+export function seleccionDe(seleccionId) {
+  const s = selecciones.get(seleccionId);
+  return s ? [...s] : null;
+}
+
 export function identificarSeleccion(expediente) {
   const seleccion_id = randomUUID();
   selecciones.set(seleccion_id, listaIds(expediente));
@@ -471,6 +488,43 @@ function resolverUno(pedido, seleccion) {
   };
 }
 
+// El parámetro "subcarpeta" lo escribe el abogado («anexos»): se traduce, DENTRO del expediente
+// ya autorizado, al nombre real de cada carpeta en el disco (exacto; si no hay, la única que
+// coincide sin distinguir mayúsculas ni forma Unicode). Los filtros de ruta son exactos (un
+// volumen que distingue mayúsculas puede tener «RUIZ» y «Ruiz»), así que sin esto «anexos» no
+// encontraba «Anexos» (27-nov, test-carpetas). Si no hay carpeta, se deja como está escrito.
+export function subcarpetaReal(expediente, subcarpeta) {
+  const base = rutaAbsoluta(expediente);
+  if (!base || !subcarpeta) return subcarpeta;
+  const reales = [];
+  let actual = base;
+  for (const seg of String(subcarpeta).split('/').filter(Boolean)) {
+    let nombres = [];
+    try {
+      nombres = fs.readdirSync(actual, { withFileTypes: true }).filter((e) => !e.name.startsWith('.')).map((e) => e.name);
+    } catch {
+      return subcarpeta;
+    }
+    const plano = (x) => x.normalize('NFC').toLowerCase();
+    const elegido = nombres.includes(seg) ? seg : (() => {
+      const hits = nombres.filter((n) => plano(n) === plano(seg));
+      return hits.length === 1 ? hits[0] : null;
+    })();
+    if (!elegido) return subcarpeta;
+    reales.push(elegido);
+    actual = path.join(actual, elegido);
+  }
+  return reales.join('/');
+}
+
+// Para AUTORIZAR contra la selección de una conversación: segmentos exactos (los ids ya son los del
+// disco). enAmbito compara sin distinguir la forma Unicode, y en un disco que distingue «Café» con
+// é precompuesta de «Café» con acento combinante serían dos carpetas (revisión de Codex de la
+// fusión, 27-nov).
+function dentroExacto(id, seleccion) {
+  return listaIds(seleccion).some((s) => id === s || id.startsWith(`${s}/`));
+}
+
 // Resuelve una lista entera: si UNO solo falla, falla todo (buscar en «los que sí» sin decirlo
 // dejaría fuera un caso que el abogado cree estar consultando).
 export function resolverVarios(pedidos, seleccion = null) {
@@ -478,7 +532,7 @@ export function resolverVarios(pedidos, seleccion = null) {
   for (const p of normalizarSeleccion(pedidos)) {
     const r = resolverUno(p, seleccion);
     if (!r.ok) return r;
-    if (seleccion && !enAmbito(r.expediente, seleccion)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
+    if (seleccion && !dentroExacto(r.expediente, seleccion)) return { ok: false, error: FUERA_DE_SELECCION, extra: {} };
     if (!out.includes(r.expediente)) out.push(r.expediente);
   }
   if (out.length === 0) return { ok: false, error: 'No se ha indicado ningún expediente.', extra: {} };
@@ -600,8 +654,9 @@ function exigirExpedienteSinAnotar(explicito, seleccionId) {
     const activa = etiquetaSeleccion(activos);
     return {
       ok: false,
-      error:
-        `En este Claude se han fijado hace poco varios expedientes (${[activa, ...otros].join(', ')}), ` +
+      error: acotada
+        ? 'Se han fijado varios expedientes recientemente en este Claude, indica el de esta conversación en "expediente".'
+        : `En este Claude se han fijado hace poco varios expedientes (${[activa, ...otros].join(', ')}), ` +
         'seguramente desde conversaciones distintas, y el expediente activo es uno solo para todas: ' +
         'podría ser el de otra conversación. RobinSearch no lo adivina, porque mezclar clientes es un ' +
         'riesgo de secreto profesional. Repite la llamada indicando el expediente de ESTA conversación ' +

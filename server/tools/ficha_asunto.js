@@ -34,6 +34,10 @@ export const definition = {
     properties: {
       accion: { type: 'string', enum: ACCIONES, description: 'Qué hacer. Por defecto "listar".' },
       asunto_id: { type: 'string', description: 'El asunto. Si se omite, el activo.' },
+      seleccion_id: {
+        type: 'string',
+        description: 'Identificador de la selección de esta conversación (pasa_en_cada_llamada). Sin asunto_id, el activo solo vale si es el de esta selección.',
+      },
       nombre: { type: 'string', description: 'Título corto del asunto (crear/actualizar).' },
       carpetas_expediente: {
         anyOf: [{ type: 'string' }, lista('Carpetas')],
@@ -136,6 +140,11 @@ export async function handler(args = {}) {
 
   const accion = String(args.accion || 'listar').toLowerCase();
   if (!ACCIONES.includes(accion)) return fail(`Acción no válida: ${accion}`, { acciones: ACCIONES });
+
+  if (!['listar', 'crear'].includes(accion) && !(typeof args.asunto_id === 'string' && args.asunto_id.trim())) {
+    const v = asuntos.comprobarActivoDeEstaConversacion(args.seleccion_id);
+    if (!v.ok) return fail(v.error, v.extra);
+  }
 
   let r;
   try {

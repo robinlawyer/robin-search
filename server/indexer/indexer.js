@@ -184,7 +184,7 @@ function* walk(dir, ilegibles = null, cuenta = nuevaCuentaRecorrido(), visitadas
       ilegibles?.push({ carpeta: dir, motivo: String(err?.code || err) });
     }
   };
-  if (!dentroDelExpedienteEnDisco(dir, { carpeta: true, alError: anotarIlegible })) return;
+  // Primero el bucle: un enlace que sube a una carpeta ya recorrida se cuenta como bucle evitado.
   const id = identidadCarpeta(dir);
   if (id) {
     if (visitadas.has(id)) {
@@ -192,6 +192,14 @@ function* walk(dir, ilegibles = null, cuenta = nuevaCuentaRecorrido(), visitadas
       return;
     }
     visitadas.add(id);
+  }
+  // Si la carpeta no se puede resolver (una unidad de red caída da ENOENT), es ILEGIBLE, no vacía:
+  // sin apuntarla, el indexado la daba por vacía y retiraba sus documentos del índice (27-nov,
+  // test-red). Un enlace a otro expediente, en cambio, se salta sin más.
+  let error = null;
+  if (!dentroDelExpedienteEnDisco(dir, { carpeta: true, alError: (err) => { error = err; } })) {
+    if (error) ilegibles?.push({ carpeta: dir, motivo: String(error?.code || error) });
+    return;
   }
   let entries;
   try {

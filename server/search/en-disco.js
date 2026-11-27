@@ -74,6 +74,7 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
         vigente.texto !== fragmento.texto) return true;
   }
   const stat = await statDelArchivoDelExpediente(abs, carpetasReales, abs);
+  if (stat?.noComprobable) return false;
   if (!stat || (fragmento && !registry.coincideFragmentoLegado(fragmento, entry, stat))) return true;
   return !registry.origenLegadoVisible(abs, entry, stat);
 }

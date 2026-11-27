@@ -89,7 +89,7 @@ export async function handler(args) {
   const vector = await embedQuery(query);
 
   const seleccion = expedientes.normalizarSeleccion(expediente);
-  const prefijos = subcarpeta ? seleccion.map((id) => `${id}/${subcarpeta}`) : seleccion;
+  const prefijos = subcarpeta ? seleccion.map((id) => `${id}/${expedientes.subcarpetaReal(id, subcarpeta)}`) : seleccion;
   const topK = n;
   // El índice limita las rutas antes de calcular los mejores fragmentos.
   const filtro = seleccion.includes(expedientes.EXPEDIENTE_SIN_CARPETA)

@@ -503,6 +503,29 @@ export function listar({ incluirCerrados = false } = {}) {
   return { ok: true, activo: _activo, asuntos: lista };
 }
 
+// Sin "asunto_id", el asunto activo solo vale si sus carpetas son la selección de ESTA conversación
+// (la de su seleccion_id o, sin él, la activa): si otra conversación ha fijado otras carpetas, podría
+// ser el asunto de otro cliente (revisión de Codex de la fusión, 27-nov).
+export function comprobarActivoDeEstaConversacion(seleccionId) {
+  if (!_activo) return { ok: true };
+  const a = cargar().asuntos[_activo];
+  if (!a) return { ok: true };
+  let suya;
+  if (seleccionId !== undefined) {
+    suya = expedientes.seleccionDe(seleccionId);
+    if (!suya) return { ok: false, error: 'Identificador de selección desconocido. Vuelve a abrir el expediente.', extra: {} };
+  } else {
+    suya = expedientes.getActivos();
+  }
+  if (!suya.length) return { ok: true };
+  if (expedientes.claveSeleccion(suya) === expedientes.claveSeleccion(a.carpetas_expediente || [])) return { ok: true };
+  return {
+    ok: false,
+    error: 'El asunto activo no es el de las carpetas de esta conversación. Indica "asunto_id" (los tienes en accion="listar").',
+    extra: {},
+  };
+}
+
 export function leer(id) {
   const datos = cargar();
   const b = buscar(datos, id);

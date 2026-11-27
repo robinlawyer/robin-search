@@ -55,7 +55,7 @@ export async function handler(args) {
 
   const subcarpeta = (args?.subcarpeta || '').replace(/\\/g, '/').replace(/^\/+|\/+$/g, '');
   // Con varios expedientes, la subcarpeta se busca dentro de CADA uno.
-  const prefijos = subcarpeta ? expedientes.listaIds(expediente).map((x) => `${x}/${subcarpeta}`) : null;
+  const prefijos = subcarpeta ? expedientes.listaIds(expediente).map((x) => `${x}/${expedientes.subcarpetaReal(x, subcarpeta)}`) : null;
 
   const documentos = [];
   for (const e of registry.all()) {
