@@ -25,9 +25,10 @@ export const definition = {
     'Recibe una consulta en lenguaje natural y devuelve los fragmentos más relevantes con ' +
     'su fichero, página y puntuación. Los documentos y el índice están en el ordenador del abogado: ' +
     'lo único que sale de él son los fragmentos que devuelve esta búsqueda, hacia esta conversación. ' +
-    'La búsqueda está aislada por expediente: usa el expediente activo de la sesión (fíjalo ' +
-    'con establecer_expediente_activo) o el que indiques en "expediente" (una carpeta o una lista). Si no hay ninguno, ' +
-    'devuelve error en lugar de buscar en todos los expedientes. Si la respuesta trae ' +
+    'La búsqueda está aislada por expediente: usa el que indiques en "expediente" (uno, o una ' +
+    'lista si el abogado ha elegido varios) o, si se omite, el activo (elegir_expediente / ' +
+    'establecer_expediente_activo). Si no hay ninguno, devuelve error en lugar de buscar en ' +
+    'todos los expedientes. Si la respuesta trae ' +
     '"cambios_desde_tu_ultima_consulta", cuéntale al abogado esos cambios del expediente una vez, ' +
     'cuando diga su "cuando_contarlo".',
   inputSchema: {

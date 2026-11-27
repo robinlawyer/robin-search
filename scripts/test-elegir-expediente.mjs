@@ -207,7 +207,11 @@ async function main(){
   check('establecer_expediente_activo admite una lista (nombres tolerantes)',
     !r.isError && Array.isArray(r.data.expediente_activo) && r.data.expediente_activo.length===2);
   r=await call('establecer_expediente_activo',{expediente:'Pérez - Herencia',anadir:true});
-  check('"anadir" suma sin quitar los anteriores',!r.isError && r.data.expediente_activo.length===3);
+  check('"anadir" sin decir la selección de esta conversación no suma nada',r.isError && /seleccion_actual/.test(r.raw));
+  r=await call('establecer_expediente_activo',{expediente:'Pérez - Herencia',anadir:true,seleccion_actual:['Gómez - Despido','perez-divorcio']});
+  check('"anadir" con una selección que no es la activa no suma',r.isError);
+  r=await call('establecer_expediente_activo',{expediente:'Pérez - Herencia',anadir:true,seleccion_actual:[E('Gómez - Despido'),E('Pérez - Divorcio')]});
+  check('"anadir" con la selección de esta conversación suma sin quitar los anteriores',!r.isError && r.data.expediente_activo.length===3, r.raw.slice(0,200));
   r=await call('establecer_expediente_activo',{expediente:['Pérez - Divorcio','No existe']});
   check('si uno de la lista no existe, no se fija nada a medias',r.isError && (await call('estado_servidor')).data.expediente_activo.length===3);
 

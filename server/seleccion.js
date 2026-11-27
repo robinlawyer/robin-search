@@ -10,11 +10,35 @@ import * as expedientes from './expedientes.js';
 const ESPERA_REESCANEO_MS = Number(process.env.ROBIN_ESPERA_REESCANEO_MS) || 20000;
 
 // → { ok: true, respuesta } | { ok: false, error, extra }
-export async function fijarSeleccion(ids, { anadir = false, base } = {}) {
-  const nuevos = expedientes.normalizarSeleccion(ids);
+export async function fijarSeleccion(ids, { anadir = false, base = null, seleccionActual = null } = {}) {
+  const nuevos = expedientes.listaIds(ids);
 
-  const anterior = base ?? (anadir ? expedientes.getActivos() : []);
-  const seleccion = expedientes.normalizarSeleccion([...anterior, ...nuevos]);
+  // Sumar a la selección: el servidor no sabe de qué conversación viene la llamada, así que hay
+  // que decir cuál es la selección de ESTA conversación: `base` (la de su seleccion_id) o, si no,
+  // "seleccion_actual". Si no coincide con la activa (otra conversación ha fijado otra), no se
+  // suma: se mezclarían clientes (revisión de Codex, 25-nov).
+  let anterior = [];
+  if (base !== null && base !== undefined) {
+    anterior = expedientes.listaIds(base);
+  } else if (anadir) {
+    const previos = expedientes.getActivos();
+    if (previos.length) {
+      const dicha = expedientes.listaIds(seleccionActual ?? []);
+      if (!dicha.length || expedientes.claveSeleccion(dicha) !== expedientes.claveSeleccion(previos)) {
+        return {
+          ok: false,
+          error:
+            'Para sumar expedientes a la selección, indica en "seleccion_actual" la selección que ' +
+            'tiene ESTA conversación (la que devolvió la última llamada en "pasa_en_cada_llamada"). ' +
+            'Si no coincide con la activa, la activa puede ser de otra conversación: fija la lista ' +
+            'completa en "expediente" sin "anadir".',
+          extra: { motivo: 'seleccion_actual_necesaria' },
+        };
+      }
+      anterior = previos;
+    }
+  }
+  const seleccion = expedientes.listaIds([...anterior, ...nuevos]);
   expedientes.setActivo(seleccion);
 
   // Si un expediente vive en una carpeta de RED (Z:\\ o montaje del servidor del despacho), se
@@ -38,7 +62,10 @@ export async function fijarSeleccion(ids, { anadir = false, base } = {}) {
 
   // Contadores de TODO el ámbito (cada expediente y sus subcarpetas), no solo de su raíz.
   const ficha = expedientes.contadoresAmbito(seleccion);
-  const activo = seleccion.length === 1 ? seleccion[0] : seleccion;
+  // La selección de ESTA llamada: mientras se esperaba el reescaneo de red, otra conversación ha
+  // podido fijar otra y getActivo() ya sería la suya (revisión de Codex, 25-nov).
+  const activo = seleccion.length === 0 ? null : seleccion.length === 1 ? seleccion[0] : [...seleccion];
+  expedientes.anotarAmbito(activo);
   const respuesta = {
     expediente_activo: activo,
     documentos_indexados: ficha.documentos,
@@ -47,10 +74,15 @@ export async function fijarSeleccion(ids, { anadir = false, base } = {}) {
     pasa_en_cada_llamada: expedientes.identificarSeleccion(activo),
     aviso_conversaciones: expedientes.AVISO_CONVERSACIONES,
   };
+  // Otro asunto abierto hace poco en este mismo Claude (otra conversación, casi seguro): el
+  // expediente activo es uno para todas, así que desde ahora hay que decirlo en cada llamada.
   const otros = expedientes.otrosFijadosRecientes();
   if (otros.length) {
     if (!expedientes.esSeleccionDeSubcarpetas(seleccion)) respuesta.otros_expedientes_recientes = otros.slice(0, 5);
-    respuesta.aviso_varias_conversaciones = 'Usa los valores de "pasa_en_cada_llamada" en esta conversación.';
+    respuesta.aviso_varias_conversaciones =
+      'Hace poco se fijó también otro expediente en este mismo Claude. El expediente activo es uno ' +
+      'solo para todas las conversaciones, así que, para no mezclar clientes, las llamadas de esta ' +
+      'conversación van con los valores de "pasa_en_cada_llamada".';
   }
   if (seleccion.length > 1) {
     respuesta.por_expediente = seleccion.map((id) => ({ expediente: id, ...expedientes.contadoresAmbito(id) }));

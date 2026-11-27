@@ -188,6 +188,10 @@ async function main() {
       }
     }
     try {
+      // El aviso de cambios va con el expediente que ESTA llamada ha leído (lo anota
+      // exigirExpediente en su contexto, abierto por conAmbitoDeLlamada), no con el activo de
+      // después, que otra conversación ha podido cambiar mientras tanto. Si la llamada no ha leído
+      // ninguno (limpiar), no hay aviso.
       const res = await tool.handler(args || {});
       // 6-oct-2026 (Juan): lo que ha cambiado en el expediente y aún no se le ha contado al
       // abogado, para que Claude se lo diga sin que lo pregunte. 8-oct: sin depender de una pausa

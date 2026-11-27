@@ -146,7 +146,7 @@ export async function handler(args) {
   // El expediente destino, con la misma política de aislamiento que la búsqueda: si no hay
   // activo y no se indica ninguno, se PIDE. Adivinar dónde va la correspondencia de un cliente
   // es exactamente el error que no puede ocurrir.
-  const puerta = expedientes.exigirExpedienteUnico(args?.expediente || null, args?.seleccion_id);
+  const puerta = expedientes.exigirExpedienteUnico(args?.expediente ?? null, args?.seleccion_id);
   if (!puerta.ok) {
     return fail(
       puerta.error,

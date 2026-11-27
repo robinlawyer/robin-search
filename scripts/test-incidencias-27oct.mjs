@@ -88,7 +88,7 @@ check('con un solo asunto abierto se busca en el activo sin repetirlo', !b.isErr
 // Otro chat abre Acme.
 const e2 = await call('establecer_expediente_activo', { expediente: 'Acme-Mercantil' });
 check('al fijar un segundo asunto se avisa de que hay que indicarlo en cada llamada',
-  /van con "expediente": "Mi unidad\/Acme-Mercantil"/.test(e2.data.aviso_varias_conversaciones || '') && e2.data.otros_expedientes_recientes?.[0] === 'Mi unidad/Perez-Divorcio', JSON.stringify(e2.data).slice(0, 300));
+  /"pasa_en_cada_llamada"/.test(e2.data.aviso_varias_conversaciones || '') && e2.data.pasa_en_cada_llamada?.expediente === 'Mi unidad/Acme-Mercantil' && e2.data.otros_expedientes_recientes?.[0] === 'Mi unidad/Perez-Divorcio', JSON.stringify(e2.data).slice(0, 300));
 
 // El primer chat vuelve a buscar sin decir su expediente: antes recibía lo de Acme.
 for (const [tool, args] of [
@@ -118,7 +118,11 @@ b = await call('buscar_documentos', { query: 'se reclama indemnización' });
 check('tras cerrar el asunto, nadie busca en un expediente heredado', b.isError && /No hay expediente activo/.test(b.raw));
 await call('establecer_expediente_activo', { expediente: 'Acme-Mercantil' });
 b = await call('buscar_documentos', { query: 'se reclama indemnización' });
-check('y con un solo asunto otra vez, vuelve a bastar el activo', !b.isError && frags(b).includes('SECRETO-ACME'));
+// 25-nov (Codex): cerrar ya NO borra la memoria de lo fijado. Pérez se fijó hace poco (otro
+// chat): sin indicarlo, Acme no se da por bueno hasta que pase la ventana.
+check('tras cerrar y fijar otro, el chat que seguía con el anterior NO recibe el nuevo', b.isError && !frags(b).includes('SECRETO'), b.raw.slice(0, 160));
+b = await call('buscar_documentos', { query: 'se reclama indemnización', expediente: 'Acme-Mercantil' });
+check('indicándolo, sí', !b.isError && frags(b).includes('SECRETO-ACME'));
 
 await terminar(c);
 fs.rmSync(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 });

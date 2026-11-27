@@ -150,7 +150,11 @@ const sinDocId = ({ docId, ...resto }) => resto;
 // que aún no se ha contado; si no, null.
 export function alConsultar(expediente, ahora = Date.now()) {
   if (!expediente) return null;
-  const clave = Array.isArray(expediente) ? JSON.stringify([...expediente].sort()) : expediente;
+  // Una selección de varios llega como lista (un objeto nuevo en cada llamada): se guarda por su
+  // clave estable, y un expediente suelto por su nombre, como siempre.
+  // El carácter NUL no puede estar en un nombre de carpeta: la clave de una lista no coincide
+  // nunca con la de un expediente suelto (revisión de Codex, 25-nov).
+  const clave = Array.isArray(expediente) ? `\u0000${expedientes.claveSeleccion(expediente)}` : expediente;
   const previa = actividad.get(clave);
   const enSesion = Boolean(previa && ahora - previa.ultima < PAUSA_MS);
   const sesion = enSesion
