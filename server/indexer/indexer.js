@@ -1166,8 +1166,12 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
 
   // Un repaso que no ha encontrado nada no tapa el resumen del último indexado de verdad (el que
   // enseña estado_servidor): el que sigue al indexado inicial (27-nov).
+  // Los avisos de lo que no se puede indexar (protegidos, sin descargar…) también cuentan si han
+  // cambiado respecto al resumen que se está enseñando (Codex, 3.ª ronda de la fusión).
+  const mismosAvisos = JSON.stringify(resumen.no_indexables ?? null) ===
+    JSON.stringify(state.ultimoIndexado?.no_indexables ?? null);
   const sinNada = !resumen.indexados && !resumen.eliminados && !resumen.errores &&
-    !resumen.carpetas_inaccesibles && !resumen.subcarpetas_ilegibles;
+    !resumen.carpetas_inaccesibles && !resumen.subcarpetas_ilegibles && mismosAvisos;
   if (soloSiCambia && sinNada) return resumen;
   setUltimoIndexado(resumen);
   log[resumen.errores > 0 ? 'error' : 'info']('Indexado completado', resumen);

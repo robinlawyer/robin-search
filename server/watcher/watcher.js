@@ -493,6 +493,8 @@ export function startWatcher() {
           _watcher = null;
           w?.close().catch(() => {});
           pasarAReescaneo(locales, err);
+          // Sin «ready» ya no llegará: no se deja esperando al repaso de arranque (Codex, 3.ª ronda).
+          _avisarListo?.();
         }
       });
 
