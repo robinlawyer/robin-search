@@ -1168,8 +1168,12 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
   // enseña estado_servidor): el que sigue al indexado inicial (27-nov).
   // Los avisos de lo que no se puede indexar (protegidos, sin descargar…) también cuentan si han
   // cambiado respecto al resumen que se está enseñando (Codex, 3.ª ronda de la fusión).
-  const mismosAvisos = JSON.stringify(resumen.no_indexables ?? null) ===
-    JSON.stringify(state.ultimoIndexado?.no_indexables ?? null);
+  // Con las claves ordenadas: el orden en que el recorrido encuentra los formatos no es un cambio
+  // (Codex, 4.ª ronda).
+  const canonico = (v) => JSON.stringify(v ?? null, (k, x) => (x && typeof x === 'object' && !Array.isArray(x)
+    ? Object.fromEntries(Object.entries(x).sort(([a1], [b1]) => (a1 < b1 ? -1 : a1 > b1 ? 1 : 0)))
+    : x));
+  const mismosAvisos = canonico(resumen.no_indexables) === canonico(state.ultimoIndexado?.no_indexables);
   const sinNada = !resumen.indexados && !resumen.eliminados && !resumen.errores &&
     !resumen.carpetas_inaccesibles && !resumen.subcarpetas_ilegibles && mismosAvisos;
   if (soloSiCambia && sinNada) return resumen;
