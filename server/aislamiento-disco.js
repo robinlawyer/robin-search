@@ -82,6 +82,12 @@ export async function statDelArchivoDelExpediente(abs, carpetasReales, rutaRealI
     // Una carpeta de red caída o sin permiso (EACCES, EIO…) NO es un documento borrado: lo
     // indexado se sigue sirviendo (27-nov, test-red: con la unidad caída la lista quedaba en 0).
     if (err?.code === 'ENOENT' || err?.code === 'ENOTDIR') return null;
+    // Sin poder mirar el disco, solo se acepta lo que cae, por su ruta lógica EXACTA, dentro de la
+    // selección (Codex, 2.ª ronda de la fusión).
+    if (carpetasReales) {
+      const cr = await carpetasReales;
+      if (!(cr.logicas || []).some((carpeta) => bajo(abs, carpeta))) return null;
+    }
     return NO_COMPROBABLE;
   }
 }

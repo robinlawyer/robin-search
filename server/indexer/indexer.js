@@ -184,22 +184,25 @@ function* walk(dir, ilegibles = null, cuenta = nuevaCuentaRecorrido(), visitadas
       ilegibles?.push({ carpeta: dir, motivo: String(err?.code || err) });
     }
   };
-  // Primero el bucle: un enlace que sube a una carpeta ya recorrida se cuenta como bucle evitado.
   const id = identidadCarpeta(dir);
+  // Si la carpeta no se puede resolver (una unidad de red caída da ENOENT), es ILEGIBLE, no vacía:
+  // sin apuntarla, el indexado la daba por vacía y retiraba sus documentos del índice (27-nov,
+  // test-red). Un enlace a otro expediente se salta; si sube a una carpeta ya recorrida, cuenta
+  // como bucle. Un destino rechazado NUNCA se apunta como visitado: si no, la carpeta legítima a
+  // la que apunta se saltaría luego como «bucle» y sus documentos saldrían del índice (Codex, 2.ª
+  // ronda de la fusión).
+  let error = null;
+  if (!dentroDelExpedienteEnDisco(dir, { carpeta: true, alError: (err) => { error = err; } })) {
+    if (error) ilegibles?.push({ carpeta: dir, motivo: String(error?.code || error) });
+    else if (id && visitadas.has(id)) cuenta.bucles_evitados += 1;
+    return;
+  }
   if (id) {
     if (visitadas.has(id)) {
       cuenta.bucles_evitados += 1;
       return;
     }
     visitadas.add(id);
-  }
-  // Si la carpeta no se puede resolver (una unidad de red caída da ENOENT), es ILEGIBLE, no vacía:
-  // sin apuntarla, el indexado la daba por vacía y retiraba sus documentos del índice (27-nov,
-  // test-red). Un enlace a otro expediente, en cambio, se salta sin más.
-  let error = null;
-  if (!dentroDelExpedienteEnDisco(dir, { carpeta: true, alError: (err) => { error = err; } })) {
-    if (error) ilegibles?.push({ carpeta: dir, motivo: String(error?.code || error) });
-    return;
   }
   let entries;
   try {
@@ -791,7 +794,7 @@ export async function indexFolder(opciones = {}) {
   }
 }
 
-async function indexFolderSinContar({ folders, force = false, onProgress, reconciliarBorrados = false } = {}) {
+async function indexFolderSinContar({ folders, force = false, onProgress, reconciliarBorrados = false, soloSiCambia = false } = {}) {
   // Una sola instancia escribe en el índice (escritor.js): Claude arranca el servidor dos veces
   // y dos indexados a la vez sobre el mismo directorio de datos se pisarían.
   if (!escritor.soyEscritor() && !escritor.adquirir()) {
@@ -1161,6 +1164,11 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
     throw err;
   }
 
+  // Un repaso que no ha encontrado nada no tapa el resumen del último indexado de verdad (el que
+  // enseña estado_servidor): el que sigue al indexado inicial (27-nov).
+  const sinNada = !resumen.indexados && !resumen.eliminados && !resumen.errores &&
+    !resumen.carpetas_inaccesibles && !resumen.subcarpetas_ilegibles;
+  if (soloSiCambia && sinNada) return resumen;
   setUltimoIndexado(resumen);
   log[resumen.errores > 0 ? 'error' : 'info']('Indexado completado', resumen);
   return resumen;

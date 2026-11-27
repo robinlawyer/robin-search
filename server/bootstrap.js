@@ -19,7 +19,7 @@ import * as store from './search/store.js';
 import * as escritor from './escritor.js';
 import { compararVersiones } from './versiones.js';
 import * as diagnostico from './diagnostico.js';
-import { startWatcher, stopWatcher, reescanear } from './watcher/watcher.js';
+import { startWatcher, stopWatcher, reescanear, vigilanteListo } from './watcher/watcher.js';
 import { checkForUpdate } from './update.js';
 import { iniciarMantenimiento } from './auth/oauth.js';
 import { iniciarSeguimiento } from './seguimiento.js';
@@ -483,7 +483,11 @@ export async function bootstrap({ initialIndex = true, watch = true, warmModel =
       // vigilante aún no estaba) se recoge con un repaso incremental inmediato, sin esperar al de
       // cada 15 minutos (27-nov, test-incidencias-7nov: al tomar el relevo de una versión sin
       // huella, la nueva reindexa unos segundos y dos escritos nuevos se quedaban fuera).
-      if (initialIndex) reescanear((config.roots || []).map((r) => r.path), { motivo: 'red_de_seguridad' }).catch(() => {});
+      if (initialIndex) {
+        vigilanteListo()
+          .then(() => reescanear((config.roots || []).map((r) => r.path), { motivo: 'red_de_seguridad', soloSiCambia: true }))
+          .catch(() => {});
+      }
     }
     // Los documentos que la nube todavía no había traído no se quedan fuera: se pide su descarga
     // y se vuelve a mirar hasta indexarlos (nube.js). Solo la instancia que escribe.

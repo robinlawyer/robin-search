@@ -375,7 +375,7 @@ export function carpetasDeRed() {
 // encolando pasadas sin fin detrás de la que no había terminado.
 const _reescaneos = new Map(); // clave → promesa
 
-export function reescanear(folders, { motivo = 'periodico' } = {}) {
+export function reescanear(folders, { motivo = 'periodico', soloSiCambia = false } = {}) {
   const lista = (Array.isArray(folders) ? folders : [folders]).filter(Boolean);
   if (lista.length === 0) return Promise.resolve(null);
   const clave = [...lista].sort().join('\n');
@@ -383,7 +383,7 @@ export function reescanear(folders, { motivo = 'periodico' } = {}) {
   if (ya) return ya;
   const p = serializar(async () => {
     try {
-      const resumen = await indexFolder({ folders: lista, reconciliarBorrados: true });
+      const resumen = await indexFolder({ folders: lista, reconciliarBorrados: true, soloSiCambia });
       const huboCambios =
         resumen.indexados > 0 || resumen.eliminados > 0 || resumen.carpetas_inaccesibles;
       if (huboCambios) {
@@ -420,6 +420,15 @@ export function reescanear(folders, { motivo = 'periodico' } = {}) {
 export function reescaneoEnCurso(folders) {
   const lista = (Array.isArray(folders) ? folders : [folders]).filter(Boolean);
   return _reescaneos.has([...lista].sort().join('\n'));
+}
+
+// Cuándo el vigilante cubre ya las carpetas: Chokidar avisa con «ready» cuando ha terminado de
+// descubrirlas; el nativo y el «ninguno» lo están en cuanto se arman. El repaso que sigue al
+// indexado inicial espera a esto (Codex, 2.ª ronda de la fusión).
+let _avisarListo = null;
+let _listo = Promise.resolve();
+export function vigilanteListo() {
+  return _listo;
 }
 
 export function startWatcher() {
@@ -459,6 +468,7 @@ export function startWatcher() {
     vigilarNativo(locales);
     log.info('Watcher activo (carpetas locales, vigilante del sistema)', { carpetas: locales });
   } else if (locales.length > 0) {
+    _listo = new Promise((res) => { _avisarListo = () => { _avisarListo = null; res(); }; });
     _watcher = chokidar.watch(locales, {
       ignoreInitial: true, // el indexado inicial lo hace indexFolder en el arranque
       persistent: true,
@@ -471,6 +481,7 @@ export function startWatcher() {
         || Boolean(stats?.isFile?.() && !isSupported(p)),
     });
 
+    _watcher.once('ready', () => _avisarListo?.());
     _watcher
       .on('add', (p) => isSupported(p) && enqueue(p, 'index'))
       .on('change', (p) => isSupported(p) && enqueue(p, 'index'))

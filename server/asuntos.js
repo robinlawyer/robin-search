@@ -517,8 +517,9 @@ export function comprobarActivoDeEstaConversacion(seleccionId) {
   } else {
     suya = expedientes.getActivos();
   }
-  if (!suya.length) return { ok: true };
-  if (expedientes.claveSeleccion(suya) === expedientes.claveSeleccion(a.carpetas_expediente || [])) return { ok: true };
+  // Sin selección que comparar (otra conversación la ha quitado), no se adivina: asunto_id (Codex,
+  // 2.ª ronda de la fusión).
+  if (suya.length && expedientes.claveSeleccion(suya) === expedientes.claveSeleccion(a.carpetas_expediente || [])) return { ok: true };
   return {
     ok: false,
     error: 'El asunto activo no es el de las carpetas de esta conversación. Indica "asunto_id" (los tienes en accion="listar").',

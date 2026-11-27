@@ -74,7 +74,8 @@ async function comprobarRetirada(docId, meta, carpetasReales) {
         vigente.texto !== fragmento.texto) return true;
   }
   const stat = await statDelArchivoDelExpediente(abs, carpetasReales, abs);
-  if (stat?.noComprobable) return false;
+  // Sin disco: se sigue sirviendo, salvo lo que ya se sabe cambiado (huella legada discrepante).
+  if (stat?.noComprobable) return Boolean(entry?.huellaLegadaDiscrepante);
   if (!stat || (fragmento && !registry.coincideFragmentoLegado(fragmento, entry, stat))) return true;
   return !registry.origenLegadoVisible(abs, entry, stat);
 }

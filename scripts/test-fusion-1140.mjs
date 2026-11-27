@@ -20,11 +20,16 @@ const docs = {
   'Ruiz/Prueba ': 'Informe pericial de la nave. SECRETO-SUB-CON-ESPACIO-7001.',
   'Ruiz/Prueba': 'Informe pericial de la nave. SECRETO-SUB-SIN-ESPACIO-7002.',
   'Acme-Mercantil': 'Contrato de agencia. Informe pericial. SECRETO-ACME-7003.',
+  'Aaa-Caso': 'Escrito del caso Aaa. Informe pericial. SECRETO-AAA-7004.',
+  'Zeta-Caso': 'Escrito del caso Zeta. Informe pericial. SECRETO-ZETA-7005.',
 };
 for (const [rel, texto] of Object.entries(docs)) {
   fs.mkdirSync(path.join(MADRE, rel), { recursive: true });
   fs.writeFileSync(path.join(MADRE, rel, 'informe.txt'), texto);
 }
+// Un enlace dentro de Aaa que apunta a OTRO expediente (Zeta), recorrido ANTES que Zeta: se rechaza
+// y Zeta se sigue indexando por su ruta legítima (Codex, 2.ª ronda de la fusión).
+fs.symlinkSync(path.join(MADRE, 'Zeta-Caso'), path.join(MADRE, 'Aaa-Caso', 'Enlace a Zeta'), process.platform === 'win32' ? 'junction' : undefined);
 const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: path.join(base, 'datos'), ROBIN_OCR: 'false',
   ROBIN_LOG_LEVEL: 'error', ROBIN_UPDATE_URL: 'http://127.0.0.1:9/no', ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN: '480',
   ROBIN_DIALOGO_SIMULADO: JSON.stringify({ rutas: [path.join(MADRE, 'Ruiz', 'Prueba ')] }) };
@@ -55,9 +60,14 @@ await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clien
 c.stdin.write(`${JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' })}\n`);
 for (let i = 0; i < 120; i++) {
   const est = (await call('estado_servidor')).data;
-  if (est.estado === 'activo' && est.documentos_indexados >= 3) break;
+  if (est.estado === 'activo' && est.documentos_indexados >= 5) break;
   await new Promise((r) => setTimeout(r, 1500));
 }
+
+const z = await call('listar_documentos_indexados', { expediente: 'Mi unidad/Zeta-Caso' });
+check('un enlace de Aaa hacia Zeta no deja a Zeta fuera del índice', !z.isError && /informe\.txt/.test(z.raw) && !/Enlace a Zeta/.test(z.raw), z.raw.slice(0, 200));
+const a = await call('buscar_documentos', { query: 'informe pericial', expediente: 'Mi unidad/Aaa-Caso', n_resultados: 10 });
+check('y Aaa no trae lo de Zeta por el enlace', !a.isError && frags(a).includes('SECRETO-AAA') && !frags(a).includes('SECRETO-ZETA'), a.raw.slice(0, 200));
 
 // Chat B: Acme, con su ficha de asunto.
 const fb = await call('ficha_asunto', { accion: 'crear', nombre: 'Acme agencia', carpetas_expediente: 'Acme-Mercantil', orden: 'mercantil' });
