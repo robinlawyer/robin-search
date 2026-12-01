@@ -9,7 +9,8 @@ RobinDesktop queda para lo suyo (configuración, licencias, facturación, actual
 Un **certificado de licencia** firmado por RobinLawyer.ai (Ed25519) y guardado en el ordenador
 (`licencia.json`). RobinSearch lo comprueba **sin red** con la clave pública que lleva dentro
 (`server/auth/licencia.js`). Contiene: titular, despacho, plan, estado de la licencia, si da derecho
-de uso, `valido_hasta` y los días de gracia.
+de uso, `valido_hasta`, los días de gracia y, desde la 1.14.0, si la cuenta tiene el director de
+asunto (`director`): sin ese dato, `ficha_asunto` no se ofrece (`server/director.js`).
 
 | Situación | Qué pasa |
 |---|---|

@@ -35,7 +35,7 @@ fs.writeFileSync(path.join(MADRE, 'Perez-Divorcio', 'Gastos.gsheet'), acceso('sp
 fs.writeFileSync(path.join(MADRE, 'Acme-Mercantil', 'Presentación.gslides'), acceso('presentation'));
 fs.writeFileSync(path.join(MADRE, 'Acme-Mercantil', 'minuta.pages'), 'x');
 
-const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: path.join(base, 'datos'), ROBIN_OCR: 'false',
+const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_PRUEBA_DIRECTOR: '1', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: path.join(base, 'datos'), ROBIN_OCR: 'false',
   ROBIN_LOG_LEVEL: 'error', ROBIN_UPDATE_URL: 'http://127.0.0.1:9/no', ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN: '480' };
 const c = spawn(process.execPath, [path.join(REPO, 'server/index.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
 let buf = ''; const w = new Map(); let id = 1;

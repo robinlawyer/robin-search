@@ -1,0 +1,122 @@
+// El interruptor del director de asunto (Juan, 30-nov-2026: «quien instale la 1.14.0 el día 2
+// tendría la herramienta aunque el director siga en piloto»). ficha_asunto solo se ofrece si el
+// certificado de licencia firmado dice "director": true; sin certificado, con uno anterior que no
+// trae el dato o con "director": false, ni se lista ni se puede llamar. Se lee en vivo: un
+// certificado nuevo la enciende sin reiniciar, y la renovación avisa a Claude (list_changed).
+import { fileURLToPath, pathToFileURL } from 'node:url';
+import { spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path';
+
+const REPO = process.env.REPO || fileURLToPath(new URL('..', import.meta.url));
+const results = []; const check = (n, c, d = '') => { results.push(c); console.log(`${c ? '  OK  ' : ' FALLO'}  ${n}${d ? ` — ${d}` : ''}`); };
+const DIA = 86400000;
+
+const { publicKey, privateKey } = crypto.generateKeyPairSync('ed25519');
+const pubRaw = publicKey.export({ format: 'der', type: 'spki' }).subarray(12).toString('base64url');
+const b64u = (b) => Buffer.from(b).toString('base64url');
+const firmar = (d) => { const c = b64u(JSON.stringify(d)); return `${c}.${b64u(crypto.sign(null, Buffer.from(c), privateKey))}`; };
+
+const base = fs.mkdtempSync(path.join(os.tmpdir(), 'rs-director-'));
+const MADRE = path.join(base, 'Expedientes'); fs.mkdirSync(path.join(MADRE, 'Caso'), { recursive: true });
+fs.writeFileSync(path.join(MADRE, 'Caso', 'a.txt'), 'Contrato de obra.');
+const DATOS = path.join(base, 'datos'); fs.mkdirSync(DATOS, { recursive: true });
+const LIC = path.join(DATOS, 'licencia.json');
+const cert = (extra) => {
+  const ahora = Date.now();
+  const d = { v: 1, kid: 'test', sub: 'u1', email: 'abogado@example.com', plan: 'pro', estado: 'activa', uso: true,
+    renovable: true, licencia_hasta: null, emitido: new Date(ahora).toISOString(),
+    valido_hasta: new Date(ahora + 30 * DIA).toISOString(), gracia_dias: 30, ...extra };
+  fs.writeFileSync(LIC, JSON.stringify({ certificado: firmar(d), recibido: new Date(ahora).toISOString() }));
+};
+
+const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: DATOS, ROBIN_OCR: 'false',
+  ROBIN_LOG_LEVEL: 'error', ROBIN_VIGILANTE: 'ninguno', ROBIN_UPDATE_URL: 'http://127.0.0.1:9/no',
+  ROBIN_LICENCIA_CLAVE_PRUEBA: `test:${pubRaw}` };
+delete env.ROBIN_PRUEBA_DIRECTOR;
+
+const c = spawn(process.execPath, [path.join(REPO, 'server/index.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
+let buf = ''; const w = new Map(); let id = 1;
+c.stderr.on('data', (d) => process.stderr.write(d));
+c.stdout.on('data', (d) => { buf += d.toString(); let i;
+  while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l) continue;
+    let m; try { m = JSON.parse(l); } catch { continue; } const f = w.get(m.id); if (f) { w.delete(m.id); f(m); } } });
+const rpc = (method, params) => new Promise((res, rej) => { const i = id++;
+  const t = setTimeout(() => rej(new Error('timeout ' + method)), 120000);
+  w.set(i, (m) => { clearTimeout(t); res(m); });
+  c.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: i, method, params }) + '\n'); });
+const lista = async () => (await rpc('tools/list', {})).result.tools.map((t) => t.name);
+const llamar = async () => { const r = await rpc('tools/call', { name: 'ficha_asunto', arguments: { accion: 'listar' } });
+  return { isError: Boolean(r.result?.isError), texto: r.result?.content?.[0]?.text || '' }; };
+
+try {
+  const ini = await rpc('initialize', { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 't', version: '1' } });
+  c.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
+  check('el servidor anuncia que su lista de herramientas puede cambiar', ini.result?.capabilities?.tools?.listChanged === true);
+
+  let t = await lista(); let r = await llamar();
+  check('sin certificado: ficha_asunto no se lista', !t.includes('ficha_asunto') && t.includes('buscar_documentos'));
+  check('sin certificado: llamarla da el aviso de cuenta sin director', r.isError && /director de asunto/.test(r.texto), r.texto.slice(0, 120));
+
+  cert({});
+  t = await lista(); r = await llamar();
+  check('certificado de un servidor anterior (sin el dato): apagada', !t.includes('ficha_asunto') && r.isError);
+
+  cert({ director: false });
+  t = await lista(); r = await llamar();
+  check('certificado con director false: apagada', !t.includes('ficha_asunto') && r.isError);
+
+  cert({ director: 'true' });
+  t = await lista();
+  check('solo vale el booleano true (no el texto "true")', !t.includes('ficha_asunto'));
+
+  cert({ director: true });
+  t = await lista(); r = await llamar();
+  check('certificado con director true: se lista sin reiniciar', t.includes('ficha_asunto'));
+  check('certificado con director true: se puede llamar', !r.isError, r.texto.slice(0, 120));
+
+  // Un certificado con el dato pero mal firmado no enciende nada.
+  const g = JSON.parse(fs.readFileSync(LIC, 'utf8'));
+  const [cuerpo] = g.certificado.split('.');
+  const falso = JSON.parse(Buffer.from(cuerpo, 'base64url').toString()); falso.director = true; falso.sub = 'otro';
+  fs.writeFileSync(LIC, JSON.stringify({ certificado: `${b64u(JSON.stringify(falso))}.${g.certificado.split('.')[1]}` }));
+  t = await lista();
+  check('un certificado retocado (firma que no cuadra) no la enciende', !t.includes('ficha_asunto'));
+} finally {
+  c.kill();
+}
+
+// La renovación avisa a Claude solo cuando el interruptor cambia (en el proceso, con el módulo real).
+process.env.ROBIN_DATA_DIR = path.join(base, 'datos2'); fs.mkdirSync(process.env.ROBIN_DATA_DIR, { recursive: true });
+process.env.ROBIN_LICENCIA_CLAVE_PRUEBA = `test:${pubRaw}`; process.env.ROBIN_LOG_LEVEL = 'error';
+delete process.env.ROBIN_PRUEBA_DIRECTOR;
+const LIC2 = path.join(process.env.ROBIN_DATA_DIR, 'licencia.json');
+const director = await import(pathToFileURL(path.join(REPO, 'server/director.js')).href);
+const avisos = []; director.alCambiarDirector((v) => avisos.push(v));
+const poner = (extra) => { const ahora = Date.now();
+  fs.writeFileSync(LIC2, JSON.stringify({ certificado: firmar({ v: 1, kid: 'test', uso: true, emitido: new Date(ahora).toISOString(),
+    valido_hasta: new Date(ahora + DIA).toISOString(), ...extra }) })); };
+let antes = director.directorDisponible(); poner({ director: false }); director.avisarSiCambia(antes);
+check('renovación sin cambio: no avisa', avisos.length === 0);
+antes = director.directorDisponible(); poner({ director: true }); director.avisarSiCambia(antes);
+check('renovación que enciende el director: avisa una vez', avisos.length === 1 && avisos[0] === true);
+antes = director.directorDisponible(); poner({ director: true }); director.avisarSiCambia(antes);
+check('otra renovación igual: no vuelve a avisar', avisos.length === 1);
+antes = director.directorDisponible(); poner({ director: false }); director.avisarSiCambia(antes);
+check('renovación que lo apaga: avisa', avisos.length === 2 && avisos[1] === false);
+
+// Un certificado reciente pero de antes de la 1.14.0 (sin el dato) se renueva una vez por proceso.
+const lic = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href);
+const recibidoAhora = (extra) => { const ahora = Date.now();
+  fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(ahora).toISOString(), certificado: firmar({ v: 1, kid: 'test', uso: true,
+    emitido: new Date(ahora).toISOString(), valido_hasta: new Date(ahora + 30 * DIA).toISOString(), ...extra }) })); };
+recibidoAhora({ director: true });
+check('certificado reciente con el dato: no toca renovar', lic.tocaRenovar() === false);
+recibidoAhora({});
+check('certificado reciente sin el dato: toca renovar una vez', lic.tocaRenovar() === true);
+check('…y no se insiste en el mismo proceso', lic.tocaRenovar() === false);
+
+fs.rmSync(base, { recursive: true, force: true });
+const fallos = results.filter((x) => !x).length;
+console.log(`\n${results.length - fallos}/${results.length} comprobaciones correctas`);
+process.exit(fallos ? 1 : 0);

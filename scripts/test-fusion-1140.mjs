@@ -30,7 +30,7 @@ for (const [rel, texto] of Object.entries(docs)) {
 // Un enlace dentro de Aaa que apunta a OTRO expediente (Zeta), recorrido ANTES que Zeta: se rechaza
 // y Zeta se sigue indexando por su ruta legítima (Codex, 2.ª ronda de la fusión).
 fs.symlinkSync(path.join(MADRE, 'Zeta-Caso'), path.join(MADRE, 'Aaa-Caso', 'Enlace a Zeta'), process.platform === 'win32' ? 'junction' : undefined);
-const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: path.join(base, 'datos'), ROBIN_OCR: 'false',
+const env = { ...process.env, ROBIN_TOKEN: 't', ROBIN_PRUEBA_DIRECTOR: '1', ROBIN_FOLDERS: MADRE, ROBIN_DATA_DIR: path.join(base, 'datos'), ROBIN_OCR: 'false',
   ROBIN_LOG_LEVEL: 'error', ROBIN_UPDATE_URL: 'http://127.0.0.1:9/no', ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN: '480',
   ROBIN_DIALOGO_SIMULADO: JSON.stringify({ rutas: [path.join(MADRE, 'Ruiz', 'Prueba ')] }) };
 const c = spawn(process.execPath, [path.join(REPO, 'server/index.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });

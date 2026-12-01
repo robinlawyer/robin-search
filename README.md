@@ -109,7 +109,7 @@ Ver [Barrido exhaustivo](docs/BARRIDO_DUE_DILIGENCE.md).
 | `listar_documentos_indexados` | Lista documentos indexados del expediente (incluye PDFs sin OCR) | `readOnlyHint`    |
 | `establecer_expediente_activo` | Fija el expediente de la sesión, o varios a la vez (o lo limpia al cerrar el asunto) | —                 |
 | `elegir_expediente`           | Abre la ventana de carpetas del sistema para elegir el expediente (o varios) con un clic | —                 |
-| `ficha_asunto`                | Ficha de estado del asunto para el director de asunto: fase, puerta, decisiones, plazos, escritos | —                 |
+| `ficha_asunto`                | Ficha de estado del asunto para el director de asunto: fase, puerta, decisiones, plazos, escritos. **Solo si la cuenta tiene el director** (ver abajo) | —                 |
 | `estado_servidor`             | Estado, versión, actualización, expedientes detectados y activo, contadores | `readOnlyHint`    |
 | `siguiente_por_revisar`       | Siguiente trozo del expediente que nadie ha leído, con su texto y el progreso | `readOnlyHint`    |
 | `anotar`                      | Guarda la ficha de hechos de la ventana revisada                | —                 |
@@ -120,7 +120,16 @@ Ver [Barrido exhaustivo](docs/BARRIDO_DUE_DILIGENCE.md).
 | `guardar_borrador`            | Deja la respuesta redactada en Borradores, dentro del hilo      | —                 |
 | `enviar_correo`               | Envía por SMTP y deja copia en Enviados (**desactivado de fábrica**) | `destructiveHint` |
 
-### El director de asunto: la ficha de cada asunto (1.13.0)
+### El director de asunto: la ficha de cada asunto (1.14.0)
+
+**Solo para las cuentas que tienen el director de asunto.** El director es una skill de
+RobinLawyer.ai que, mientras está en piloto, solo ven los probadores. `ficha_asunto` no se ofrece
+por su cuenta: el certificado de licencia firmado que RobinLawyer.ai entrega a RobinSearch lleva
+`"director": true` cuando la cuenta tiene el director, y solo entonces la herramienta aparece en la
+lista y se puede llamar (`server/director.js`). Sin ese dato —certificado de un servidor anterior,
+o ninguno todavía— queda apagada. Cuando el director salga del piloto, se enciende sola al
+renovarse el certificado (al conectar y cada 24 h), sin otra versión de RobinSearch, y Claude
+recibe el aviso de que la lista de herramientas ha cambiado.
 
 «Hola Robin» ya no solo arranca una conversación: retoma el asunto donde se quedó (despacho
 agéntico, fase 1; documento de Juan del 12-oct-2026). `ficha_asunto` guarda la ficha de estado de

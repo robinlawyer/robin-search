@@ -113,11 +113,20 @@ export function derechoDeUso(ahora = Date.now()) {
 }
 
 // ¿Toca pedir otro? (más de 24 h desde el último, o ya en gracia, o sin certificado)
+// Un certificado de antes de la 1.14.0 no dice si la cuenta tiene el director de asunto
+// (server/director.js): se pide otro una vez por proceso, para que un probador no espere a la vuelta
+// de 24 h para ver ficha_asunto. Solo una vez: si el servidor no lo trae, no se insiste.
+let _pedidoPorDirector = false;
 export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
   if (!c) return true;
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
-  return ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA;
+  if (ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA) return true;
+  if (!('director' in c.datos) && !_pedidoPorDirector) {
+    _pedidoPorDirector = true;
+    return true;
+  }
+  return false;
 }
 
 export default { verificar, leer, guardar, borrar, derechoDeUso, tocaRenovar, CLAVES_PUBLICAS };

@@ -30,6 +30,7 @@ import { config, ensureDataDirs, VERSION } from '../config.js';
 import { log } from '../logger.js';
 import { fail } from '../tools/util.js';
 import * as licencia from './licencia.js';
+import { directorDisponible, avisarSiCambia } from '../director.js';
 import { conCerrojo } from './cerrojo.js';
 import { guardarLlave, leerLlave, borrarLlave, motorSesion } from './llavero-sesion.js';
 
@@ -890,7 +891,9 @@ export async function renovarCertificado(bearer) {
     }
     if (!r.ok) return null;
     const d = await r.json();
+    const directorAntes = directorDisponible();
     const datos = licencia.guardar(d?.certificado);
+    if (datos) avisarSiCambia(directorAntes);
     if (datos) log.info('Certificado de licencia renovado', { estado: datos.estado, valido_hasta: datos.valido_hasta });
     return datos;
   } catch {

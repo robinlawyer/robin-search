@@ -36,6 +36,7 @@ import listarDocumentos from './tools/listar_documentos_indexados.js';
 import establecerExpedienteActivo from './tools/establecer_expediente_activo.js';
 import elegirExpediente from './tools/elegir_expediente.js';
 import fichaAsunto from './tools/ficha_asunto.js';
+import { HERRAMIENTAS_DIRECTOR, MSG_SIN_DIRECTOR, directorDisponible, alCambiarDirector } from './director.js';
 import estadoServidor from './tools/estado_servidor.js';
 import siguientePorRevisar from './tools/siguiente_por_revisar.js';
 import anotar from './tools/anotar.js';
@@ -72,6 +73,7 @@ const TOOLS = [
   elegirExpediente,
   // La ficha de estado de cada asunto, para el director de asunto de «Hola Robin» (despacho
   // agéntico, fase 1; documento de Juan del 12-oct-2026): un asunto = una o varias carpetas.
+  // Solo se ofrece si la cuenta tiene el director (director.js; Juan, 30-nov-2026).
   fichaAsunto,
   estadoServidor,
   // Barrido exhaustivo del expediente (due diligence sobre lo que no cabe en contexto).
@@ -158,11 +160,13 @@ async function main() {
 
   const server = new Server(
     { name: 'robin-search', version: VERSION },
-    { capabilities: { tools: {} }, instructions: INSTRUCCIONES },
+    { capabilities: { tools: { listChanged: true } }, instructions: INSTRUCCIONES },
   );
+  // Un certificado nuevo que enciende o apaga el director: que Claude vuelva a pedir la lista.
+  alCambiarDirector(() => { server.sendToolListChanged().catch(() => {}); });
 
   server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: TOOLS.map((t) => ({
+    tools: (directorDisponible() ? TOOLS : TOOLS.filter((t) => !HERRAMIENTAS_DIRECTOR.has(t.definition.name))).map((t) => ({
       name: t.definition.name,
       title: t.definition.title,
       description: t.definition.description,
@@ -175,6 +179,7 @@ async function main() {
     const { name, arguments: args } = request.params;
     const tool = byName.get(name);
     if (!tool) return fail(`Herramienta desconocida: ${name}`);
+    if (HERRAMIENTAS_DIRECTOR.has(name) && !directorDisponible()) return fail(MSG_SIN_DIRECTOR);
     // Solo pruebas (supervisor): el hilo muere en mitad de esta herramienta, una vez.
     if (process.env.ROBIN_PRUEBA_TUMBAR_UNA_VEZ && process.env.ROBIN_PRUEBA_TUMBAR_HERRAMIENTA === name) {
       try {

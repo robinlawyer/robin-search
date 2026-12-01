@@ -33,7 +33,7 @@ for(const [caso,d] of Object.entries(CASOS)){
   fs.writeFileSync(path.join(GRUPO,caso,'docs','anexo.txt'),`Anexo del asunto. ${d.secreto}.`);
 }
 const DATOS=path.join(base,'datos');
-const env={...process.env,ROBIN_TOKEN:'t',ROBIN_FOLDERS:JSON.stringify([MADRE,DOCUMENTOS]),ROBIN_DATA_DIR:DATOS,ROBIN_OCR:'false',
+const env={...process.env,ROBIN_TOKEN:'t',ROBIN_PRUEBA_DIRECTOR:'1',ROBIN_FOLDERS:JSON.stringify([MADRE,DOCUMENTOS]),ROBIN_DATA_DIR:DATOS,ROBIN_OCR:'false',
   ROBIN_LOG_LEVEL:'error',ROBIN_VENTANA_VARIOS_EXPEDIENTES_MIN:'0',ROBIN_VIGILANTE:'ninguno',
   ROBIN_DIALOGO_SIMULADO:JSON.stringify({rutas:[path.join(GRUPO,'Ruiz - Cliente'),path.join(GRUPO,'Ruiz - Procedimiento')]}),
   ROBIN_UPDATE_URL:'http://127.0.0.1:9/no'};
