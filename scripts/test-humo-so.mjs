@@ -222,9 +222,12 @@ async function main() {
 
   const lista = await rpc('tools/list', {});
   const nombres = (lista.result?.tools || []).map((t) => t.name).sort();
-  const esperadas = manifest.tools.map((t) => t.name).sort();
-  check('tools/list publica exactamente las herramientas del manifest',
+  // Sin certificado que diga "director": true, la ficha del asunto no se ofrece (server/director.js;
+  // Juan, 30-nov-2026): el resto del manifest, exactamente.
+  const esperadas = manifest.tools.map((t) => t.name).filter((n) => n !== 'ficha_asunto').sort();
+  check('tools/list publica exactamente las herramientas del manifest (sin ficha_asunto: esta cuenta no tiene el director)',
     JSON.stringify(nombres) === JSON.stringify(esperadas), nombres.join(', '));
+  check('el manifest sigue declarando ficha_asunto', manifest.tools.some((t) => t.name === 'ficha_asunto'));
 
   // ── Estado y versión ──
   let est = (await call('estado_servidor',{listar_expedientes:true})).data;
