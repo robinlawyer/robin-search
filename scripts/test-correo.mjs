@@ -371,6 +371,57 @@ carpetas.olvidarCache();
   await conexion.cerrar(); s4.servidor.close(); carpetas.olvidarCache(); ajustes.olvidarCorreo();
 }
 
+// ─────────── 6 ter. La conexión NO se queda abierta (27-nov-2026) ───────────
+{
+  // Hasta la 1.13.3 cada proceso dejaba su conexión abierta (y viva con IDLE) mientras viviera:
+  // con varias sesiones de Claude abiertas días, el Mac de un abogado juntó DIEZ conexiones de su
+  // cuenta, el tope de Dovecot por usuario e IP, y su Mail se quedó sin poder entrar.
+  const buzon5 = new BuzonFalso({ usuario: CUENTA, clave: CLAVE_IMAP });
+  buzon5.anadir('INBOX', { de: 'x@y.test', para: CUENTA, asunto: 'x', cuerpo: 'x' });
+  const s5 = await levantar(buzon5);
+  let abiertas = 0; let abiertasEnTotal = 0;
+  s5.servidor.on('connection', (sock) => { abiertas += 1; abiertasEnTotal += 1; sock.on('close', () => { abiertas -= 1; }); });
+  ajustes.guardarCorreo({ usuario: CUENTA, imap: { host: '127.0.0.1', puerto: s5.puerto, tls: false }, carpetas: { borradores: null, enviados: null }, configuradoEl: new Date().toISOString() });
+  conexion.fijarReposo(400);
+  try {
+    // Una ráfaga como la de Claude (buscar → leer → borrador, alguna a la vez): UNA conexión.
+    await Promise.all([buscarCorreos.handler({}), buscarCorreos.handler({ remitente: 'x' })]);
+    await guardarBorrador.handler({ para: ['x@y.test'], asunto: 'x', cuerpo: 'x' });
+    check('una ráfaga de herramientas usa una sola conexión', abiertasEnTotal === 1 && abiertas === 1, `${abiertasEnTotal} abiertas`);
+    // Sin IDLE: era lo que la mantenía viva. (El auto-IDLE de ImapFlow tarda 15 s en saltar, más
+    // de lo que dura esta prueba, así que se mira la opción en el propio cliente.)
+    const sinIdle = await conexion.conImap(async (c) => c.options?.disableAutoIdle === true);
+    check('la conexión va SIN IDLE', sinIdle === true);
+    await new Promise((r) => setTimeout(r, 1200));
+    check('en reposo, la conexión se CIERRA sola (no se queda ocupando el cupo del servidor)', abiertas === 0, `${abiertas} siguen abiertas`);
+    const r = datos(await buscarCorreos.handler({}));
+    check('y la siguiente consulta vuelve a abrir sin que el abogado note nada', !r.error && abiertasEnTotal === 2, r.error || `${abiertasEnTotal}`);
+    await new Promise((r2) => setTimeout(r2, 1200));
+    check('y vuelve a cerrarse', abiertas === 0, `${abiertas}`);
+    // Una orden que llega JUSTO cuando vence el reposo: el LOGOUT y la conexión nueva no se
+    // solapan nunca (cada momento, como mucho UNA conexión de la cuenta).
+    let maximo = 0;
+    const vigia = setInterval(() => { maximo = Math.max(maximo, abiertas); }, 2);
+    await buscarCorreos.handler({});
+    await new Promise((r2) => setTimeout(r2, 400));
+    await Promise.all([buscarCorreos.handler({}), new Promise((r2) => setTimeout(r2, 30)).then(() => buscarCorreos.handler({}))]);
+    await new Promise((r2) => setTimeout(r2, 1200));
+    clearInterval(vigia);
+    check('una orden al vencer el reposo no solapa dos conexiones', maximo <= 1 && abiertas === 0, `máximo ${maximo}, quedan ${abiertas}`);
+    // cerrar() con una orden en marcha: espera a que acabe y no deja nada abierto después.
+    let terminada = false;
+    const enMarcha = conexion.conImap(async () => { await new Promise((r2) => setTimeout(r2, 150)); terminada = true; });
+    await conexion.cerrar();
+    check('cerrar() espera a que termine la orden en marcha', terminada === true);
+    await enMarcha;
+    await new Promise((r2) => setTimeout(r2, 200));
+    check('cerrar() con una orden en marcha no deja la conexión abierta después', abiertas === 0, `${abiertas}`);
+  } finally {
+    conexion.fijarReposo(30000);
+  }
+  await conexion.cerrar(); s5.servidor.close(); carpetas.olvidarCache(); ajustes.olvidarCorreo();
+}
+
 // ─────────── 7. Autodetección: ni una consulta a terceros ───────────
 {
   const fuente = fs.readFileSync(path.join(REPO, 'server/correo/autodeteccion.js'), 'utf8');

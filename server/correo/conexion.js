@@ -22,16 +22,67 @@ import { SIN_CUENTA, SIN_SECRETO } from './avisos.js';
 const CONEXION_MS = 15000;   // abrir el socket
 const SALUDO_MS = 15000;     // que el servidor se presente
 const OPERACION_MS = 60000;  // una búsqueda en un buzón grande puede tardar
+const LOGOUT_MS = 5000;      // despedirse no puede bloquear la fila de órdenes
+
+// 🔴 27-nov-2026 — LA CONEXIÓN SE CIERRA SOLA AL MINUTO DE NO USARSE. Hasta la 1.13.3 se quedaba
+// abierta mientras viviera el proceso, y ImapFlow la mantenía viva con IDLE. Cada sesión de
+// Claude arranca su propio RobinSearch, así que en un Mac con varias conversaciones abiertas
+// durante días se juntaron DIEZ conexiones de la misma cuenta: el tope de Dovecot por usuario e
+// IP (`mail_max_userip_connections = 10`, el de casi todos los proveedores ronda ese número) y
+// el Mail del propio abogado se quedó sin poder entrar («Maximum number of connections from
+// user+IP exceeded»). Ahora: sin IDLE (`disableAutoIdle`) y LOGOUT tras REPOSO_MS sin órdenes.
+// Reabrir cuesta ~1 s; una ráfaga de herramientas (buscar → leer → borrador) sigue usando una
+// sola conexión porque cada orden reinicia el reloj.
+// 30 s: por debajo del `socketTimeout` (60 s, cuenta desde la última E/S), para que la cierre
+// RobinSearch con un LOGOUT limpio y no el reloj del socket con un falso «Conexión caída».
+let REPOSO_MS = 30000;
+// Solo para las pruebas: acortar el reposo sin esperar un minuto.
+export function fijarReposo(ms) { REPOSO_MS = ms; }
 
 // Una conexión POR CUENTA (26-sep-2026, varias cuentas): cada buzón tiene su cliente, su
 // conexión en curso y su propia fila de órdenes. Buscar en la del despacho no espera a que
 // termine un FETCH lento en la personal.
-const puestos = new Map();   // dirección en minúsculas → { cliente, conectando, cola }
+const puestos = new Map();   // dirección en minúsculas → { cliente, conectando, cola, enCurso, reposo }
 
 function puestoDe(usuario) {
   const k = String(usuario || '').trim().toLowerCase();
-  if (!puestos.has(k)) puestos.set(k, { cliente: null, conectando: null, cola: Promise.resolve() });
+  if (!puestos.has(k)) puestos.set(k, { cliente: null, conectando: null, cola: Promise.resolve(), enCurso: 0, reposo: null });
   return puestos.get(k);
+}
+
+function pararReposo(puesto) {
+  if (puesto.reposo) { clearTimeout(puesto.reposo); puesto.reposo = null; }
+}
+
+// Cierra la conexión del puesto DENTRO de su fila de órdenes: así nunca se solapa un LOGOUT que
+// el servidor aún no ha despachado con la conexión nueva de la orden siguiente (dos plazas del
+// cupo a la vez), ni un cierre con una orden a medias. `soloSiOcioso`: el del reposo se retira
+// si entretanto ha llegado trabajo.
+function cerrarEnFila(puesto, { soloSiOcioso = false } = {}) {
+  const hecho = puesto.cola.then(async () => {
+    if (soloSiOcioso && puesto.enCurso > 0) return;
+    const c = puesto.cliente;
+    puesto.cliente = null;
+    if (!c) return;
+    // Un servidor que no contesta al LOGOUT no puede dejar la fila parada: a los 5 s se corta.
+    let reloj;
+    const tope = new Promise((_, no) => { reloj = setTimeout(() => no(new Error('logout sin respuesta')), LOGOUT_MS); });
+    try { await Promise.race([c.logout(), tope]); } catch { try { c.close(); } catch { /* ya cerrada */ } } finally { clearTimeout(reloj); }
+  });
+  puesto.cola = hecho.then(() => undefined, () => undefined);
+  return puesto.cola;
+}
+
+// Arma el cierre por inactividad. `unref`: el reloj no mantiene vivo el proceso por sí solo.
+function armarReposo(puesto) {
+  pararReposo(puesto);
+  if (puesto.enCurso > 0) return;
+  puesto.reposo = setTimeout(() => {
+    puesto.reposo = null;
+    if (puesto.enCurso > 0 || !puesto.cliente) return;
+    cerrarEnFila(puesto, { soloSiOcioso: true });
+  }, REPOSO_MS);
+  puesto.reposo.unref?.();
 }
 
 // Un fallo del que no se vuelve: la conexión se tira y la siguiente llamada abre otra.
@@ -128,6 +179,9 @@ async function abrir(cfg, puesto) {
     greetingTimeout: SALUDO_MS,
     socketTimeout: OPERACION_MS,
     clientInfo: { name: 'RobinSearch', vendor: 'RobinLawyer.ai' },
+    // Sin IDLE: no necesitamos que el servidor nos avise de nada, y el IDLE es lo que mantenía
+    // la conexión viva indefinidamente (ver REPOSO_MS).
+    disableAutoIdle: true,
   });
   // ImapFlow emite 'error' por su cuenta; sin oyente, un corte de red tumbaría el proceso.
   c.on('error', (err) => {
@@ -165,6 +219,8 @@ const MOTIVOS_PROPIOS = new Set(['permiso_retirado', 'sin_permiso', 'sin_alta', 
 export async function conImap(fn, cuenta = null) {
   const cfg = cuentaPedida(cuenta);
   const puesto = puestoDe(cfg.usuario);
+  puesto.enCurso += 1;
+  pararReposo(puesto);
   const turno = puesto.cola.then(async () => {
     try {
       return await fn(await conectar(cfg, puesto), cfg);
@@ -187,20 +243,22 @@ export async function conImap(fn, cuenta = null) {
   });
   // La cola sigue aunque este turno falle.
   puesto.cola = turno.then(() => undefined, () => undefined);
+  // Terminada esta orden (bien o mal), si no queda ninguna en fila empieza a contar el reposo.
+  puesto.cola.then(() => { puesto.enCurso -= 1; armarReposo(puesto); });
   return turno;
 }
 
-// Cierra la conexión de una cuenta (al desconectarla) o las de todas.
+// Cierra la conexión de una cuenta (al desconectarla) o las de todas. En la fila: espera a la
+// orden en curso y a una conexión que se esté abriendo, en vez de volver antes de tiempo y dejar
+// que esa conexión aparezca después.
 export async function cerrar(cuenta = null) {
   const claves = cuenta ? [String(cuenta).trim().toLowerCase()] : [...puestos.keys()];
-  for (const k of claves) {
+  await Promise.all(claves.map((k) => {
     const p = puestos.get(k);
-    if (!p) continue;
-    const c = p.cliente;
-    p.cliente = null;
-    if (!c) continue;
-    try { await c.logout(); } catch { try { c.close(); } catch { /* nada */ } }
-  }
+    if (!p) return null;
+    pararReposo(p);
+    return cerrarEnFila(p);
+  }));
 }
 
 // Para la app: comprobar unas credenciales SIN tocar la conexión en uso ni guardar nada.
@@ -213,10 +271,11 @@ export async function probarCredenciales({ host, puerto, tls = true, usuario, cl
     connectionTimeout: CONEXION_MS,
     greetingTimeout: SALUDO_MS,
     socketTimeout: OPERACION_MS,
+    disableAutoIdle: true,
   });
   c.on('error', () => { /* lo cuenta el await de abajo */ });
   await c.connect();
   return c;
 }
 
-export default { conImap, cerrar, explicar, probarCredenciales, cuentaPedida, SinCuenta, CuentaDesconocida, FalloDeCorreo };
+export default { conImap, cerrar, fijarReposo, explicar, probarCredenciales, cuentaPedida, SinCuenta, CuentaDesconocida, FalloDeCorreo };
