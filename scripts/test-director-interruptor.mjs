@@ -178,6 +178,8 @@ fs.rmSync(LIC2, { force: true });
 const t9 = Date.now();
 check('sin certificado toca pedirlo al momento', lic9.tocaRenovar(t9) === true);
 check('…y si falla, el reintento de fondo es a los 5 min', lic9.proximoIntentoDirector(t9) === 5 * 60 * 1000, String(lic9.proximoIntentoDirector(t9)));
+check('toda petición de certificado sin el director programa el reintento (también tras iniciar sesión)',
+  /const datos = await pedirCertificado\(bearer\);\s*if \(bearer && datos\?\.director !== true\) reintentarPorDirector\(\);/.test(fuenteOauth));
 check('el temporizador del director vuelve a mirar cuándo toca al despertar', /const falta = licencia\.proximoIntentoDirector\(\)/.test(fuenteOauth));
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');

@@ -870,7 +870,16 @@ function awaitAuthorizeUrl(timeoutMs = 6000) {
 // ---------- certificado de licencia ---------- //
 // Lo pide al iniciar sesión, en cada renovación y como mucho una vez al día. Un servidor sin
 // certificados (antiguo, o sin clave) devuelve 404/503: se sigue como hasta la 1.11.
+// Toda petición de certificado (mantenimiento, inicio de sesión por navegador o por código,
+// herramientas) que no termina con el director encendido deja programado el reintento propio
+// (5 min, con tope): Codex, 10.ª ronda — tras iniciar sesión no se reintentaba.
 export async function renovarCertificado(bearer) {
+  const datos = await pedirCertificado(bearer);
+  if (bearer && datos?.director !== true) reintentarPorDirector();
+  return datos;
+}
+
+async function pedirCertificado(bearer) {
   if (!bearer) return null;
   const url = `${config.oauthIssuer.replace(/\/+$/, '')}/api/v1/robinsearch/licencia`;
   const t0 = Date.now();
@@ -922,12 +931,8 @@ export function mantenerSesion() {
       // hasta la vuelta de 24 h (18-oct-2026).
       if (!bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion') reintentarMantenimiento();
       else _reintentos = 0;
-      if (bearer && licencia.tocaRenovar()) {
-        const nuevo = await renovarCertificado(bearer);
-        // Sin certificado con el director: su propio reintento, al siguiente momento permitido y
-        // mientras quede presupuesto (licencia.js), no a la vuelta de 24 h (Codex, 2-dic-2026).
-        if (nuevo?.director !== true) reintentarPorDirector();
-      }
+      // Sin certificado con el director, renovarCertificado deja programado su propio reintento.
+      if (bearer && licencia.tocaRenovar()) await renovarCertificado(bearer);
       if (bearer) avisarSiOtroProcesoNoConecta();
       // Y de paso, si hay versión nueva (para avisar en el chat aunque Claude lleve días abierto).
       import('../update.js').then((m) => m.checkForUpdate()).catch(() => {});
