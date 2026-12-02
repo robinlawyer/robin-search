@@ -152,7 +152,16 @@ fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(Date.now() - 2 * DIA)
   emitido: new Date(Date.now() - 2 * DIA).toISOString(), valido_hasta: new Date(Date.now() + 28 * DIA).toISOString(), director: false }) }));
 let t6 = Date.now(); const esperas = [];
 for (let k = 0; k < 10; k++) { lic6.tocaRenovar(t6); const d = lic6.proximoIntentoDirector(t6); esperas.push(d); if (d === null) break; t6 += d + 1000; }
-check('certificado viejo sin director: reintentos cada 5 min y se acaban', esperas.slice(0, -1).every((d) => d === 5 * 60 * 1000) && esperas.at(-1) === null && esperas.length <= 7, JSON.stringify(esperas));
+check('certificado viejo sin director: el siguiente reintento propio es a los 5 min, nunca inmediato', esperas.every((d) => d === 5 * 60 * 1000), JSON.stringify(esperas));
+// Las renovaciones ordinarias que disparan las herramientas (cada 10 s) no gastan el presupuesto
+// del director (Codex, 7.ª ronda).
+const lic7 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?septimo-proceso');
+let t7 = Date.now(); for (let k = 0; k < 6; k++) { lic7.tocaRenovar(t7); t7 += 10_000; }
+fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(t7).toISOString(), certificado: firmar({ v: 1, kid: 'test', uso: true,
+  emitido: new Date(t7).toISOString(), valido_hasta: new Date(t7 + 30 * DIA).toISOString(), director: false }) }));
+check('tras seis renovaciones ordinarias fallidas, sigue quedando presupuesto por el director', lic7.proximoIntentoDirector(t7) !== null);
+const fuenteOauth = fs.readFileSync(path.join(REPO, 'server/auth/oauth.js'), 'utf8');
+check('el temporizador del director tiene tope de disparos por proceso', /_disparosDirector >= MAX_DISPAROS_DIRECTOR/.test(fuenteOauth));
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');

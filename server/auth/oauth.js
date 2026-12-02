@@ -960,10 +960,13 @@ function reintentarMantenimiento() {
 
 // Reintento propio de la renovación anticipada por el director (independiente de los de la llave).
 let _reintentoDirector = null;
+let _disparosDirector = 0;
+const MAX_DISPAROS_DIRECTOR = 6;   // por proceso: el temporizador no despierta sin fin
 function reintentarPorDirector() {
-  if (_reintentoDirector || !_mantenimiento) return;
+  if (_reintentoDirector || !_mantenimiento || _disparosDirector >= MAX_DISPAROS_DIRECTOR) return;
   const ms = licencia.proximoIntentoDirector();
   if (ms === null) return;
+  _disparosDirector += 1;
   _reintentoDirector = setTimeout(() => { _reintentoDirector = null; mantenerSesion(); }, ms + 1000);
   _reintentoDirector.unref?.();
 }

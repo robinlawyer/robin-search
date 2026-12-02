@@ -135,13 +135,12 @@ export function tocaRenovar(ahora = Date.now()) {
   const porDirector = sinDirector && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
     && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS;
   if (!ordinaria && !porDirector) return false;
-  // Toda petición con el certificado sin director cuenta en el presupuesto y fija el siguiente
-  // momento permitido, también la ordinaria: si no, un certificado viejo cuya renovación falla
-  // reprogramaba el reintento al segundo, sin fin (Codex, 6.ª ronda).
-  if (sinDirector) {
-    _ultimoIntentoDirector = ahora;
-    _intentosDirector += 1;
-  }
+  // Toda petición con el certificado sin director fija el siguiente momento permitido del
+  // reintento propio (si no, uno viejo cuya renovación falla lo reprogramaba al segundo: Codex,
+  // 6.ª ronda); solo las pedidas POR el director gastan su presupuesto (las ordinarias, que
+  // disparan las herramientas, no lo agotaban en segundos: 7.ª ronda).
+  if (sinDirector) _ultimoIntentoDirector = ahora;
+  if (porDirector && !ordinaria) _intentosDirector += 1;
   return true;
 }
 
