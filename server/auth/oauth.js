@@ -966,8 +966,16 @@ function reintentarPorDirector() {
   if (_reintentoDirector || !_mantenimiento || _disparosDirector >= MAX_DISPAROS_DIRECTOR) return;
   const ms = licencia.proximoIntentoDirector();
   if (ms === null) return;
-  _disparosDirector += 1;
-  _reintentoDirector = setTimeout(() => { _reintentoDirector = null; mantenerSesion(); }, ms + 1000);
+  _reintentoDirector = setTimeout(() => {
+    _reintentoDirector = null;
+    // Otra petición pudo mover el siguiente momento permitido: si aún no toca, se rearma
+    // (Codex, 8.ª ronda). El disparo cuenta solo cuando de verdad se pide.
+    const falta = licencia.proximoIntentoDirector();
+    if (falta === null) return;
+    if (falta > 0) { reintentarPorDirector(); return; }
+    _disparosDirector += 1;
+    mantenerSesion();
+  }, ms + 1000);
   _reintentoDirector.unref?.();
 }
 

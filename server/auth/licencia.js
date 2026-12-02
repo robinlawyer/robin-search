@@ -126,15 +126,21 @@ let _ultimoIntentoDirector = 0;
 const REINTENTO_DIRECTOR_MS = 5 * 60 * 1000;
 const MAX_INTENTOS_DIRECTOR = 6;   // por proceso: una cuenta sin el director no pide sin fin
 let _intentosDirector = 0;
+let _ultimaPeticion = 0;   // última vez que tocaRenovar dijo que sí (cualquier motivo)
 export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
   if (!c) return true;
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
-  const ordinaria = ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA;
+  // Ordinaria: más de 24 h o a menos de 7 días de vencer. Mientras el certificado siga sirviendo,
+  // entre una petición fallida y la siguiente pasan al menos 5 min (las herramientas la disparaban
+  // en cada llamada: Codex, 8.ª ronda); sin certificado utilizable se pide al momento.
+  const toca = ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA;
+  const ordinaria = toca && (ahora - _ultimaPeticion >= REINTENTO_DIRECTOR_MS || !derechoDeUso(ahora).ok);
   const sinDirector = c.datos.director !== true;
   const porDirector = sinDirector && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
     && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS;
   if (!ordinaria && !porDirector) return false;
+  _ultimaPeticion = ahora;
   // Toda petición con el certificado sin director fija el siguiente momento permitido del
   // reintento propio (si no, uno viejo cuya renovación falla lo reprogramaba al segundo: Codex,
   // 6.ª ronda); solo las pedidas POR el director gastan su presupuesto (las ordinarias, que

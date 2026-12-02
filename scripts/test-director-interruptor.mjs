@@ -162,6 +162,16 @@ fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(t7).toISOString(), ce
 check('tras seis renovaciones ordinarias fallidas, sigue quedando presupuesto por el director', lic7.proximoIntentoDirector(t7) !== null);
 const fuenteOauth = fs.readFileSync(path.join(REPO, 'server/auth/oauth.js'), 'utf8');
 check('el temporizador del director tiene tope de disparos por proceso', /_disparosDirector >= MAX_DISPAROS_DIRECTOR/.test(fuenteOauth));
+// Certificado viejo pero todavía utilizable: tras una petición, la siguiente espera 5 min aunque
+// las herramientas llamen cada pocos segundos (Codex, 8.ª ronda).
+const lic8 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?octavo-proceso');
+fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(Date.now() - 2 * DIA).toISOString(), certificado: firmar({ v: 1, kid: 'test', uso: true,
+  emitido: new Date(Date.now() - 2 * DIA).toISOString(), valido_hasta: new Date(Date.now() + 28 * DIA).toISOString(), director: true }) }));
+const t8 = Date.now();
+check('certificado viejo utilizable: la primera vez toca renovar', lic8.tocaRenovar(t8) === true);
+check('…a los 10 s, no (no se martillea el servidor)', lic8.tocaRenovar(t8 + 10_000) === false);
+check('…a los 5 min, otra vez sí', lic8.tocaRenovar(t8 + 5 * 60 * 1000 + 1) === true);
+check('el temporizador del director vuelve a mirar cuándo toca al despertar', /const falta = licencia\.proximoIntentoDirector\(\)/.test(fuenteOauth));
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');
