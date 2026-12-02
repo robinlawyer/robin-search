@@ -2,6 +2,7 @@
 // despacho agéntico, fase 1; documento de Juan del 12-oct-2026). La lógica y sus reglas están en
 // server/asuntos.js; aquí solo se exponen las acciones.
 
+import { directorDisponible, MSG_SIN_DIRECTOR } from '../director.js';
 import * as asuntos from '../asuntos.js';
 import * as expedientes from '../expedientes.js';
 import { fijarSeleccion } from '../seleccion.js';
@@ -137,6 +138,8 @@ const SIGUIENTE = [
 export async function handler(args = {}) {
   const auth = await ensureAuthorized();
   if (!auth.ok) return authPromptResult(auth.loginUrl, auth);
+  // Otra vez después de autorizar: la autorización puede haber renovado el certificado.
+  if (!directorDisponible()) return fail(MSG_SIN_DIRECTOR);
 
   const accion = String(args.accion || 'listar').toLowerCase();
   if (!ACCIONES.includes(accion)) return fail(`Acción no válida: ${accion}`, { acciones: ACCIONES });

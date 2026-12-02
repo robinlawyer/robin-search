@@ -22,7 +22,7 @@ import { SIN_CUENTA, SIN_SECRETO } from './avisos.js';
 const CONEXION_MS = 15000;   // abrir el socket
 const SALUDO_MS = 15000;     // que el servidor se presente
 const OPERACION_MS = 60000;  // una búsqueda en un buzón grande puede tardar
-const LOGOUT_MS = 5000;      // despedirse no puede bloquear la fila de órdenes
+let LOGOUT_MS = 5000;        // despedirse no puede bloquear la fila de órdenes
 
 // 🔴 27-nov-2026 — LA CONEXIÓN SE CIERRA SOLA AL MINUTO DE NO USARSE. Hasta la 1.13.3 se quedaba
 // abierta mientras viviera el proceso, y ImapFlow la mantenía viva con IDLE. Cada sesión de
@@ -38,6 +38,7 @@ const LOGOUT_MS = 5000;      // despedirse no puede bloquear la fila de órdenes
 let REPOSO_MS = 30000;
 // Solo para las pruebas: acortar el reposo sin esperar un minuto.
 export function fijarReposo(ms) { REPOSO_MS = ms; }
+export function fijarPlazoLogout(ms) { LOGOUT_MS = ms; }   // solo pruebas
 
 // Una conexión POR CUENTA (26-sep-2026, varias cuentas): cada buzón tiene su cliente, su
 // conexión en curso y su propia fila de órdenes. Buscar en la del despacho no espera a que
@@ -54,6 +55,18 @@ function pararReposo(puesto) {
   if (puesto.reposo) { clearTimeout(puesto.reposo); puesto.reposo = null; }
 }
 
+// Espera a que el socket de la conexión se cierre de verdad (como mucho 2 s) antes de soltar la
+// fila: si no, la orden siguiente abre otra mientras la anterior aún ocupa plaza en el servidor
+// (Codex, 2-dic-2026). `sock` se coge antes del LOGOUT: ImapFlow lo suelta al cerrar.
+function socketCerrado(sock) {
+  if (!sock || sock.closed || sock.destroyed && sock.readyState === 'closed') return Promise.resolve();
+  return new Promise((listo) => {
+    const t = setTimeout(listo, 2000);
+    t.unref?.();
+    sock.once('close', () => { clearTimeout(t); listo(); });
+  });
+}
+
 // Cierra la conexión del puesto DENTRO de su fila de órdenes: así nunca se solapa un LOGOUT que
 // el servidor aún no ha despachado con la conexión nueva de la orden siguiente (dos plazas del
 // cupo a la vez), ni un cierre con una orden a medias. `soloSiOcioso`: el del reposo se retira
@@ -67,7 +80,10 @@ function cerrarEnFila(puesto, { soloSiOcioso = false } = {}) {
     // Un servidor que no contesta al LOGOUT no puede dejar la fila parada: a los 5 s se corta.
     let reloj;
     const tope = new Promise((_, no) => { reloj = setTimeout(() => no(new Error('logout sin respuesta')), LOGOUT_MS); });
-    try { await Promise.race([c.logout(), tope]); } catch { try { c.close(); } catch { /* ya cerrada */ } } finally { clearTimeout(reloj); }
+    const sock = c.socket;
+    try { await Promise.race([c.logout(), tope]); } catch { /* sin respuesta: se corta abajo */ } finally { clearTimeout(reloj); }
+    try { c.close(); } catch { /* ya cerrada */ }
+    await socketCerrado(sock);
   });
   puesto.cola = hecho.then(() => undefined, () => undefined);
   return puesto.cola;

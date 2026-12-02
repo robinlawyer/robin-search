@@ -115,6 +115,17 @@ check('certificado reciente con el dato: no toca renovar', lic.tocaRenovar() ===
 recibidoAhora({});
 check('certificado reciente sin el dato: toca renovar una vez', lic.tocaRenovar() === true);
 check('…y no se insiste en el mismo proceso', lic.tocaRenovar() === false);
+// Un certificado con director false (emitido antes de que el director saliera del piloto, 2-dic)
+// también se renueva una vez por proceso: si no, la ficha tardaba hasta 48 h en encenderse.
+const lic2 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?otro-proceso');
+recibidoAhora({ director: false });
+check('certificado reciente con director false: toca renovar una vez', lic2.tocaRenovar() === true);
+check('…y tampoco se insiste', lic2.tocaRenovar() === false);
+// ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
+const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
+const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');
+const iDir = fuenteFicha.indexOf('if (!directorDisponible()) return fail(MSG_SIN_DIRECTOR)');
+check('ficha_asunto comprueba el director tras autorizar', iAuth > 0 && iDir > iAuth);
 
 fs.rmSync(base, { recursive: true, force: true });
 const fallos = results.filter((x) => !x).length;

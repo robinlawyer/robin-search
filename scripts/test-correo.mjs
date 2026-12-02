@@ -408,6 +408,49 @@ carpetas.olvidarCache();
     await new Promise((r2) => setTimeout(r2, 1200));
     clearInterval(vigia);
     check('una orden al vencer el reposo no solapa dos conexiones', maximo <= 1 && abiertas === 0, `máximo ${maximo}, quedan ${abiertas}`);
+    // Lo mismo con un servidor que tarda en despedirse: la búsqueda se lanza CUANDO llega el
+    // LOGOUT (no a ojo), y el máximo se mira en cada conexión nueva, no muestreando.
+    let maxEnConexion = 0;
+    // A los 15 ms de cada conexión nueva: el cierre TCP de la anterior tarda unos instantes en
+    // llegar al servidor aunque ya esté cerrada en el cliente; un solape de verdad dura más.
+    const alConectar = () => { setTimeout(() => { maxEnConexion = Math.max(maxEnConexion, abiertas); }, 15); };
+    s5.servidor.on('connection', alConectar);
+    buzon5.retenerLogout = 300;
+    let busquedaDurante = null;
+    let logoutDespachado = null;
+    buzon5.alLogout = () => {
+      buzon5.alLogout = null;
+      const t0 = Date.now();
+      busquedaDurante = buscarCorreos.handler({}).then((r2) => ({ r: datos(r2), ms: Date.now() - t0 }));
+      logoutDespachado = new Promise((r2) => setTimeout(r2, 300));
+    };
+    await buscarCorreos.handler({});
+    await new Promise((r2) => setTimeout(r2, 700));
+    check('el servidor ha recibido el LOGOUT del reposo', busquedaDurante !== null);
+    const hecha = busquedaDurante ? await busquedaDurante : { r: { error: 'no lanzada' }, ms: 0 };
+    await logoutDespachado;
+    check('con el LOGOUT retenido, la búsqueda que llega entretanto no abre una segunda conexión',
+      maxEnConexion <= 1 && !hecha.r.error, `máximo ${maxEnConexion}${hecha.r.error ? ', ' + hecha.r.error : ''}`);
+    check('…y espera a que se libere el cierre antes de conectar', hecha.ms >= 250, `${hecha.ms} ms`);
+    // Y un servidor que NO contesta al LOGOUT a tiempo (vence el plazo y se corta): la búsqueda
+    // que llega entretanto espera al corte, sin dos conexiones a la vez.
+    conexion.fijarPlazoLogout(150);
+    buzon5.retenerLogout = 1000;
+    maxEnConexion = 0; busquedaDurante = null;
+    buzon5.alLogout = () => {
+      buzon5.alLogout = null;
+      busquedaDurante = buscarCorreos.handler({}).then((r2) => ({ r: datos(r2) }));
+    };
+    await buscarCorreos.handler({});
+    await new Promise((r2) => setTimeout(r2, 700));
+    const hecha2 = busquedaDurante ? await busquedaDurante : { r: { error: 'no lanzada' } };
+    await new Promise((r2) => setTimeout(r2, 50));
+    check('LOGOUT sin respuesta: se corta al vencer el plazo y la búsqueda siguiente no solapa conexiones',
+      busquedaDurante !== null && maxEnConexion <= 1 && !hecha2.r.error, `máximo ${maxEnConexion}${hecha2.r.error ? ', ' + hecha2.r.error : ''}`);
+    conexion.fijarPlazoLogout(5000);
+    buzon5.retenerLogout = 0;
+    s5.servidor.off('connection', alConectar);
+    await new Promise((r2) => setTimeout(r2, 1200));
     // cerrar() con una orden en marcha: espera a que acabe y no deja nada abierto después.
     let terminada = false;
     const enMarcha = conexion.conImap(async () => { await new Promise((r2) => setTimeout(r2, 150)); terminada = true; });

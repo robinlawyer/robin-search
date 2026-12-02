@@ -188,6 +188,18 @@ check('y lo que no es un documento (bases de datos, ejecutables, hojas de estilo
   !('.db' in fuera) && !('.exe' in fuera) && !('.css' in fuera), JSON.stringify(fuera));
 check('el documento que sí se lee entra igual', resumen.indexados >= 1, `indexados=${resumen.indexados}`);
 
+// Más de 12 formatos: el resumen es el mismo recorra en el orden que recorra (los 12 más
+// frecuentes, con la extensión como desempate) — Codex, 2-dic-2026.
+{
+  const { recortarFormatos } = await imp('server/indexer/indexer.js');
+  const muchos = {};
+  for (let i = 0; i < 14; i++) muchos[`.f${String(i).padStart(2, '0')}`] = i < 2 ? 1 : 5;
+  const alReves = Object.fromEntries(Object.entries(muchos).reverse());
+  const a = recortarFormatos(muchos); const b = recortarFormatos(alReves);
+  check('con 14 formatos se enseñan 12, los más frecuentes', Object.keys(a).length === 12 && !('.f00' in a) && !('.f01' in a), JSON.stringify(a));
+  check('el mismo árbol en otro orden da el mismo resumen', JSON.stringify(a) === JSON.stringify(b), JSON.stringify(b));
+}
+
 console.log(`\n${results.filter(Boolean).length}/${results.length} comprobaciones OK`);
 fs.rmSync(base, { recursive: true, force: true });
 process.exit(results.every(Boolean) ? 0 : 1);

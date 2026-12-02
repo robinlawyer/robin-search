@@ -41,7 +41,9 @@ export class BuzonFalso {
     this.siguienteUid = new Map();
     this.uidValidity = 1;
     this.registro = [];      // qué órdenes ha recibido (las pruebas lo miran)
-    this.cortarEn = null;    // nombre de orden en la que cortar la conexión, para probar caídas
+    this.cortarEn = null;
+    this.retenerLogout = 0;  // ms que tarda en contestar al LOGOUT (servidor lento)
+    this.alLogout = null;    // la prueba se entera de que ha llegado un LOGOUT    // nombre de orden en la que cortar la conexión, para probar caídas
     for (const [ruta, especial] of [['INBOX', null], [`INBOX${delimitador}Drafts`, '\\Drafts'], [`INBOX${delimitador}Sent`, '\\Sent'], [`INBOX${delimitador}Trash`, '\\Trash']]) {
       this.carpetas.set(ruta, { especial, mensajes: [] });
       this.siguienteUid.set(ruta, 1);
@@ -194,7 +196,13 @@ export function levantar(buzon) {
         return escribir(`${etiqueta} OK NAMESPACE`);
       }
       if (orden === 'NOOP') return escribir(`${etiqueta} OK NOOP`);
-      if (orden === 'LOGOUT') { escribir('* BYE'); escribir(`${etiqueta} OK LOGOUT`); return socket.end(); }
+      if (orden === 'LOGOUT') {
+        // `retenerLogout` (ms): un servidor lento en despedirse; `alLogout` avisa a la prueba.
+        const despedir = () => { escribir('* BYE'); escribir(`${etiqueta} OK LOGOUT`); socket.end(); };
+        try { buzon.alLogout?.(); } catch { /* la prueba no tumba el servidor */ }
+        if (buzon.retenerLogout) { setTimeout(despedir, buzon.retenerLogout); return; }
+        return despedir();
+      }
       // XOAUTH2: «AUTHENTICATE XOAUTH2 <base64>», o sin el base64 y con continuación.
       if (orden === 'AUTHENTICATE') {
         const [, mecanismo, inicial] = /^(\S+)\s*([\s\S]*)$/.exec(resto) || [];

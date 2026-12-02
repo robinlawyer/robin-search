@@ -243,7 +243,17 @@ const EXT_NO_DOCUMENTO = new Set([
   '.db', '.sqlite', '.dat', '.bak', '.lock', '.ds_store', '.thumbs', '.part', '.crdownload',
   '.js', '.css', '.map', '.woff', '.woff2', '.ttf', '.otf', '.mp3', '.mp4', '.mov', '.avi', '.wav',
 ]);
-const MAX_FORMATOS_FUERA = 12;
+const MAX_FORMATOS_FUERA = 12;      // los que se enseñan
+const MAX_FORMATOS_CONTADOS = 500;  // los que se cuentan (tope de memoria)
+
+// Los 12 más frecuentes, con la extensión como desempate: el mismo árbol da siempre el mismo
+// resumen, recorra en el orden que recorra (Codex, 2-dic-2026).
+export function recortarFormatos(fuera) {
+  const top = Object.entries(fuera || {})
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, MAX_FORMATOS_FUERA);
+  return Object.fromEntries(top);
+}
 
 function anotarFormatoFuera(cuenta, full) {
   if (!cuenta?.formatos_fuera) return;
@@ -253,7 +263,7 @@ function anotarFormatoFuera(cuenta, full) {
     cuenta.google_nativos = (cuenta.google_nativos || 0) + 1;
     return;
   }
-  if (!(ext in cuenta.formatos_fuera) && Object.keys(cuenta.formatos_fuera).length >= MAX_FORMATOS_FUERA) return;
+  if (!(ext in cuenta.formatos_fuera) && Object.keys(cuenta.formatos_fuera).length >= MAX_FORMATOS_CONTADOS) return;
   cuenta.formatos_fuera[ext] = (cuenta.formatos_fuera[ext] || 0) + 1;
 }
 
@@ -912,6 +922,7 @@ async function indexFolderSinContar({ folders, force = false, onProgress, reconc
     }
   }
   if (ilegibles.length) resumen.subcarpetas_ilegibles = ilegibles;
+  cuenta.formatos_fuera = recortarFormatos(cuenta.formatos_fuera);
   // `formatos_fuera` es un objeto, no un contador: se mira aparte (si no, un despacho con 300
   // .pages y nada más no veía el aviso).
   const hayCuenta = Object.values(cuenta).some((n) => typeof n === 'number' && n > 0)
