@@ -140,4 +140,12 @@ export function tocaRenovar(ahora = Date.now()) {
   return false;
 }
 
-export default { verificar, leer, guardar, borrar, derechoDeUso, tocaRenovar, CLAVES_PUBLICAS };
+// Cuándo se podrá volver a pedir por el director (ms desde ahora), o null si ya no toca: el
+// certificado ya lo trae, ya se recibió con él o se agotaron los intentos de este proceso.
+export function proximoIntentoDirector(ahora = Date.now()) {
+  const c = leer();
+  if (!c || c.datos.director === true || _pedidoPorDirector || _intentosDirector >= MAX_INTENTOS_DIRECTOR) return null;
+  return Math.max(0, _ultimoIntentoDirector + REINTENTO_DIRECTOR_MS - ahora);
+}
+
+export default { verificar, leer, guardar, borrar, derechoDeUso, tocaRenovar, proximoIntentoDirector, CLAVES_PUBLICAS };

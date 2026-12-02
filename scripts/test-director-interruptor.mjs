@@ -136,6 +136,15 @@ recibidoAhora({ director: true });
 lic4.guardar(JSON.parse(fs.readFileSync(LIC2, 'utf8')).certificado);
 recibidoAhora({ director: false });
 check('guardado uno CON el director, no se insiste más', lic4.tocaRenovar(Date.now() + 60 * 60 * 1000) === false);
+// El reintento propio sabe cuándo toca y cuándo se acaba el presupuesto.
+check('con el director ya recibido, no hay próximo intento', lic4.proximoIntentoDirector() === null);
+const lic5 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?quinto-proceso');
+recibidoAhora({ director: false });
+const t5 = Date.now(); lic5.tocaRenovar(t5);
+const prox = lic5.proximoIntentoDirector(t5);
+check('tras un intento sin director, el próximo es a los 5 min', prox === 5 * 60 * 1000, String(prox));
+for (let k = 1; k <= 6; k++) lic5.tocaRenovar(t5 + k * 6 * 60 * 1000);
+check('agotados los 6 intentos, ya no hay próximo', lic5.proximoIntentoDirector(t5 + 60 * 60 * 1000) === null);
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');

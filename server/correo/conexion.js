@@ -58,12 +58,11 @@ function pararReposo(puesto) {
 // Espera a que el socket de la conexión se cierre de verdad (como mucho 2 s) antes de soltar la
 // fila: si no, la orden siguiente abre otra mientras la anterior aún ocupa plaza en el servidor
 // (Codex, 2-dic-2026). `sock` se coge antes del LOGOUT: ImapFlow lo suelta al cerrar.
-// La señal se arma ANTES del LOGOUT (Codex, 2.ª ronda): si no, un socket ya destruido que aún
-// no ha emitido 'close' se daba por cerrado.
+// La señal se arma al CONECTAR (abrir) y viaja con el cliente (`robinCierre`): así la esperan
+// tanto el cierre por reposo como la reconexión tras un fallo, aunque el oyente de 'error' ya
+// haya soltado el cliente del puesto (Codex, 2.ª-5.ª ronda).
 function senalDeCierre(sock) {
   if (!sock) return { esperar: () => Promise.resolve() };
-  // Ya cerrado: el 'close' puede estar aún en la cola de eventos; se deja pasar un turno.
-  if (sock.closed) return { esperar: () => new Promise((r) => setImmediate(r)) };
   let listo; const p = new Promise((r) => { listo = r; });
   const fin = () => listo();
   sock.once('close', fin);
@@ -89,7 +88,7 @@ function cerrarEnFila(puesto, { soloSiOcioso = false } = {}) {
     // Un servidor que no contesta al LOGOUT no puede dejar la fila parada: a los 5 s se corta.
     let reloj;
     const tope = new Promise((_, no) => { reloj = setTimeout(() => no(new Error('logout sin respuesta')), LOGOUT_MS); });
-    const cierre = senalDeCierre(c.socket);
+    const cierre = c.robinCierre || senalDeCierre(c.socket);
     try { await Promise.race([c.logout(), tope]); } catch { /* sin respuesta: se corta abajo */ } finally { clearTimeout(reloj); }
     try { c.close(); } catch { /* ya cerrada */ }
     await cierre.esperar();
@@ -218,6 +217,7 @@ async function abrir(cfg, puesto) {
   // de un buzón con los de otro.
   c.robinCuenta = cfg.usuario;
   await c.connect();
+  c.robinCierre = senalDeCierre(c.socket);
   return c;
 }
 
@@ -247,18 +247,19 @@ export async function conImap(fn, cuenta = null) {
   puesto.enCurso += 1;
   pararReposo(puesto);
   const turno = puesto.cola.then(async () => {
+    let usado = null;
     try {
-      return await fn(await conectar(cfg, puesto), cfg);
+      usado = await conectar(cfg, puesto);
+      return await fn(usado, cfg);
     } catch (err) {
       if (err instanceof SinCuenta || MOTIVOS_PROPIOS.has(err?.motivo)) throw err;
       if (esFatal(err)) {
         // Una sola reconexión: si el servidor cerró por inactividad, el abogado no tiene por qué
         // enterarse. Si vuelve a fallar, se dice.
-        const viejo = puesto.cliente;
-        const cierre = senalDeCierre(viejo?.socket);
+        const viejo = usado || puesto.cliente;
         try { viejo?.close(); } catch { /* ya cerrada */ }
-        puesto.cliente = null;
-        await cierre.esperar();
+        if (puesto.cliente === viejo) puesto.cliente = null;
+        await viejo?.robinCierre?.esperar();
         try {
           return await fn(await conectar(cfg, puesto), cfg);
         } catch (err2) {

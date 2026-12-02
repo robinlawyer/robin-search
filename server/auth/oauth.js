@@ -920,15 +920,14 @@ export function mantenerSesion() {
       // Sin red al renovar (el Mac recién despertado, la wifi que vuelve): se reintenta en unos
       // minutos, no al día siguiente. Antes un solo fallo a las 07:18 dejaba la llave sin renovar
       // hasta la vuelta de 24 h (18-oct-2026).
-      let reintentar = !bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion';
+      if (!bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion') reintentarMantenimiento();
+      else _reintentos = 0;
       if (bearer && licencia.tocaRenovar()) {
         const nuevo = await renovarCertificado(bearer);
-        // Sin certificado con el director: otro intento en unos minutos (5, 15 y 60), no a la
-        // vuelta de 24 h. El contador solo se pone a cero cuando la vuelta sale bien (Codex, 2-dic-2026).
-        if (nuevo?.director !== true && licencia.leer()?.datos?.director !== true) reintentar = true;
+        // Sin certificado con el director: su propio reintento, al siguiente momento permitido y
+        // mientras quede presupuesto (licencia.js), no a la vuelta de 24 h (Codex, 2-dic-2026).
+        if (nuevo?.director !== true) reintentarPorDirector();
       }
-      if (reintentar) reintentarMantenimiento();
-      else _reintentos = 0;
       if (bearer) avisarSiOtroProcesoNoConecta();
       // Y de paso, si hay versión nueva (para avisar en el chat aunque Claude lleve días abierto).
       import('../update.js').then((m) => m.checkForUpdate()).catch(() => {});
@@ -959,12 +958,23 @@ function reintentarMantenimiento() {
   _reintento.unref?.();
 }
 
+// Reintento propio de la renovación anticipada por el director (independiente de los de la llave).
+let _reintentoDirector = null;
+function reintentarPorDirector() {
+  if (_reintentoDirector || !_mantenimiento) return;
+  const ms = licencia.proximoIntentoDirector();
+  if (ms === null) return;
+  _reintentoDirector = setTimeout(() => { _reintentoDirector = null; mantenerSesion(); }, ms + 1000);
+  _reintentoDirector.unref?.();
+}
+
 let _mantenimiento = null;
 export function iniciarMantenimiento({ primeraMs = 10_000, cadaMs = 24 * 3600 * 1000 } = {}) {
   if (_mantenimiento || config.robinToken) return;
   // 10 s: la sonda que Claude arranca y mata enseguida no llega a gastar la llave.
   const t1 = setTimeout(() => { mantenerSesion(); }, primeraMs);
-  const t2 = setInterval(() => { mantenerSesion(); }, cadaMs);
+  // Cada vuelta diaria abre un ciclo nuevo de reintentos de la llave.
+  const t2 = setInterval(() => { _reintentos = 0; mantenerSesion(); }, cadaMs);
   t1.unref?.();
   t2.unref?.();
   _mantenimiento = { t1, t2 };
@@ -975,6 +985,8 @@ export function pararMantenimiento() {
   clearInterval(_mantenimiento.t2);
   if (_reintento) clearTimeout(_reintento);
   _reintento = null;
+  if (_reintentoDirector) clearTimeout(_reintentoDirector);
+  _reintentoDirector = null;
   _reintentos = 0;
   _mantenimiento = null;
 }
