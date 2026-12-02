@@ -75,7 +75,9 @@ export function guardar(certificado) {
   }
   ensureDataDirs();
   fs.writeFileSync(ruta(), JSON.stringify({ certificado, recibido: new Date(Date.now()).toISOString() }), { mode: 0o600 });
-  _pedidoPorDirector = true;
+  // Solo un certificado CON el director da por hecha la renovación anticipada: uno con false
+  // (emitido justo antes de que el servidor lo activara) deja seguir los reintentos acotados.
+  if (datos.director === true) _pedidoPorDirector = true;
   return datos;
 }
 
@@ -117,18 +119,22 @@ export function derechoDeUso(ahora = Date.now()) {
 // Un certificado sin el director de asunto (server/director.js) —de antes de la 1.14.0, o emitido
 // antes de que la cuenta lo tuviera (el director sale del piloto el 2-dic-2026)— se renueva en
 // cuanto arranca el proceso, para que nadie espere a la vuelta de 24 h (hasta 48 h) para ver
-// ficha_asunto. Si la petición falla (sin red), se reintenta como mucho cada 5 min; en cuanto se
-// guarda un certificado en este proceso, diga lo que diga, no se insiste hasta la renovación normal.
+// ficha_asunto. Si no llega con el director (sin red, o emitido justo antes de activarlo), se
+// reintenta como mucho cada 5 min y 6 veces por proceso; con el director, ya no se insiste.
 let _pedidoPorDirector = false;
 let _ultimoIntentoDirector = 0;
 const REINTENTO_DIRECTOR_MS = 5 * 60 * 1000;
+const MAX_INTENTOS_DIRECTOR = 6;   // por proceso: una cuenta sin el director no pide sin fin
+let _intentosDirector = 0;
 export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
   if (!c) return true;
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
   if (ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA) return true;
-  if (c.datos.director !== true && !_pedidoPorDirector && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS) {
+  if (c.datos.director !== true && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
+      && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS) {
     _ultimoIntentoDirector = ahora;
+    _intentosDirector += 1;
     return true;
   }
   return false;

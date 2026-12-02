@@ -920,14 +920,15 @@ export function mantenerSesion() {
       // Sin red al renovar (el Mac recién despertado, la wifi que vuelve): se reintenta en unos
       // minutos, no al día siguiente. Antes un solo fallo a las 07:18 dejaba la llave sin renovar
       // hasta la vuelta de 24 h (18-oct-2026).
-      if (!bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion') reintentarMantenimiento();
-      else _reintentos = 0;
+      let reintentar = !bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion';
       if (bearer && licencia.tocaRenovar()) {
         const nuevo = await renovarCertificado(bearer);
-        // Sin certificado nuevo y con el actual sin el director: otro intento en unos minutos
-        // (5, 15 y 60), no a la vuelta de 24 h (Codex, 2-dic-2026).
-        if (!nuevo && licencia.leer()?.datos?.director !== true) reintentarMantenimiento();
+        // Sin certificado con el director: otro intento en unos minutos (5, 15 y 60), no a la
+        // vuelta de 24 h. El contador solo se pone a cero cuando la vuelta sale bien (Codex, 2-dic-2026).
+        if (nuevo?.director !== true && licencia.leer()?.datos?.director !== true) reintentar = true;
       }
+      if (reintentar) reintentarMantenimiento();
+      else _reintentos = 0;
       if (bearer) avisarSiOtroProcesoNoConecta();
       // Y de paso, si hay versión nueva (para avisar en el chat aunque Claude lleve días abierto).
       import('../update.js').then((m) => m.checkForUpdate()).catch(() => {});

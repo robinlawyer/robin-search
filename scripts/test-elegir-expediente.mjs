@@ -246,6 +246,8 @@ async function main(){
       const segunda=await handler({anadir:true,seleccion_base:elegida.expediente_activo});
       process.stdout.write(JSON.stringify([elegida,segunda.structuredContent]));
     `],{cwd:REPO,encoding:'utf8',timeout:60000,env:{...env,PATH:bin,DISPLAY:':1',
+      // El sustituto contesta al instante; con 1,5 s, un equipo cargado devolvía «pendiente».
+      ROBIN_ESPERA_DIALOGO_MS:'20000',
       ROBIN_DIALOGO_SIMULADO:'',ROBIN_DATA_DIR:path.join(base,'datos-kdialog'),
       ROBIN_PRUEBA_CARPETA:path.join(MADRE,'Pérez - Divorcio'),
       ROBIN_PRUEBA_OTRA_CARPETA:path.join(MADRE,'Pérez - Herencia')}});

@@ -61,7 +61,9 @@ function pararReposo(puesto) {
 // La señal se arma ANTES del LOGOUT (Codex, 2.ª ronda): si no, un socket ya destruido que aún
 // no ha emitido 'close' se daba por cerrado.
 function senalDeCierre(sock) {
-  if (!sock || sock.closed) return { esperar: () => Promise.resolve() };
+  if (!sock) return { esperar: () => Promise.resolve() };
+  // Ya cerrado: el 'close' puede estar aún en la cola de eventos; se deja pasar un turno.
+  if (sock.closed) return { esperar: () => new Promise((r) => setImmediate(r)) };
   let listo; const p = new Promise((r) => { listo = r; });
   const fin = () => listo();
   sock.once('close', fin);
@@ -252,8 +254,11 @@ export async function conImap(fn, cuenta = null) {
       if (esFatal(err)) {
         // Una sola reconexión: si el servidor cerró por inactividad, el abogado no tiene por qué
         // enterarse. Si vuelve a fallar, se dice.
-        try { puesto.cliente?.close(); } catch { /* ya cerrada */ }
+        const viejo = puesto.cliente;
+        const cierre = senalDeCierre(viejo?.socket);
+        try { viejo?.close(); } catch { /* ya cerrada */ }
         puesto.cliente = null;
+        await cierre.esperar();
         try {
           return await fn(await conectar(cfg, puesto), cfg);
         } catch (err2) {

@@ -126,7 +126,16 @@ const lic3 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js
 recibidoAhora({ director: false });
 check('con director false toca renovar', lic3.tocaRenovar() === true);
 lic3.guardar(JSON.parse(fs.readFileSync(LIC2, 'utf8')).certificado);
-check('guardado un certificado en el proceso (aunque diga false), no se insiste más', lic3.tocaRenovar(Date.now() + 60 * 60 * 1000) === false);
+check('guardado uno con director false, se sigue reintentando (acotado)', lic3.tocaRenovar(Date.now() + 60 * 60 * 1000) === true);
+let n3 = 2; for (let k = 2; k < 10; k++) if (lic3.tocaRenovar(Date.now() + k * 60 * 60 * 1000)) n3 += 1;
+check('…como mucho 6 veces por proceso', n3 === 6, String(n3));
+const lic4 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?cuarto-proceso');
+recibidoAhora({ director: false });
+check('proceso nuevo con director false: toca renovar', lic4.tocaRenovar() === true);
+recibidoAhora({ director: true });
+lic4.guardar(JSON.parse(fs.readFileSync(LIC2, 'utf8')).certificado);
+recibidoAhora({ director: false });
+check('guardado uno CON el director, no se insiste más', lic4.tocaRenovar(Date.now() + 60 * 60 * 1000) === false);
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');
