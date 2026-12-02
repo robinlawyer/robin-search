@@ -28,11 +28,13 @@ function entorno(datos, carpeta, extra = {}) {
 // «Claude»: lanza cli/index.js como lo lanza Claude y habla MCP por stdio.
 function claude(env) {
   const c = spawn(process.execPath, [path.join(REPO, 'cli/index.js')], { env, stdio: ['pipe', 'pipe', 'pipe'] });
-  let buf = ''; const w = new Map(); let id = 1; const s = { c, se: '', noJson: 0 };
+  let buf = ''; const w = new Map(); let id = 1; const s = { c, se: '', noJson: 0, avisos: [] };
   c.stderr.on('data', (d) => { s.se += d.toString(); });
   c.stdout.on('data', (d) => { buf += d.toString(); let i;
     while ((i = buf.indexOf('\n')) >= 0) { const l = buf.slice(0, i).trim(); buf = buf.slice(i + 1); if (!l) continue;
-      let m; try { m = JSON.parse(l); } catch { s.noJson += 1; continue; } const f = w.get(m.id); if (f) { w.delete(m.id); f(m); } } });
+      let m; try { m = JSON.parse(l); } catch { s.noJson += 1; continue; }
+      if (m.method && m.id === undefined) s.avisos.push(m.method);
+      const f = w.get(m.id); if (f) { w.delete(m.id); f(m); } } });
   s.rpc = (method, params, tope = 120000) => new Promise((res, rej) => { const i = id++;
     const t = setTimeout(() => rej(new Error(`timeout ${method}`)), tope);
     w.set(i, (m) => { clearTimeout(t); res(m); });
@@ -90,6 +92,8 @@ const marcas = (datos) => { try { return fs.readdirSync(datos).filter((n) => n.s
   const r = await s.call('listar_documentos_indexados', { expediente: 'Caso B' });
   check('la herramienta que tumbó el hilo se repite en el hilo nuevo y contesta bien', !r.isError && r.raw.includes('escrito'), r.raw.slice(0, 160));
   check('el hilo murió de verdad (la bandera se gastó)', !fs.existsSync(bandera));
+  check('al reponer el hilo, Claude recibe list_changed (ficha_asunto depende del certificado)',
+    s.avisos.includes('notifications/tools/list_changed'), s.avisos.join(','));
   check('el proceso que ve Claude es el mismo: no hubo «RobinSearch dejó de ejecutarse»', s.c.exitCode === null && s.c.pid === pid);
   const est = (await s.call('estado_servidor')).data;
   check('el servidor repuesto sigue con su índice', est?.documentos_indexados === 1, `docs=${est?.documentos_indexados}`);

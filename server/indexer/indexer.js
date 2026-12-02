@@ -245,6 +245,7 @@ const EXT_NO_DOCUMENTO = new Set([
 ]);
 const MAX_FORMATOS_FUERA = 12;      // los que se enseñan
 const MAX_FORMATOS_CONTADOS = 20000; // los que se cuentan: todos en la práctica (tope de seguridad)
+const formatosDistintos = new WeakMap(); // cuenta del recorrido → extensiones distintas anotadas
 
 // Los 12 más frecuentes, con la extensión como desempate: el mismo árbol da siempre el mismo
 // resumen, recorra en el orden que recorra (Codex, 2-dic-2026).
@@ -263,7 +264,12 @@ function anotarFormatoFuera(cuenta, full) {
     cuenta.google_nativos = (cuenta.google_nativos || 0) + 1;
     return;
   }
-  if (!(ext in cuenta.formatos_fuera) && Object.keys(cuenta.formatos_fuera).length >= MAX_FORMATOS_CONTADOS) return;
+  if (!(ext in cuenta.formatos_fuera)) {
+    // Cuántas distintas, sin recorrer el objeto en cada fichero (Codex, 2-dic-2026).
+    const n = formatosDistintos.get(cuenta) || 0;
+    if (n >= MAX_FORMATOS_CONTADOS) return;
+    formatosDistintos.set(cuenta, n + 1);
+  }
   cuenta.formatos_fuera[ext] = (cuenta.formatos_fuera[ext] || 0) + 1;
 }
 

@@ -922,7 +922,12 @@ export function mantenerSesion() {
       // hasta la vuelta de 24 h (18-oct-2026).
       if (!bearer && tieneLlave(a) && _ultimaRenovacion === 'sin_conexion') reintentarMantenimiento();
       else _reintentos = 0;
-      if (bearer && licencia.tocaRenovar()) await renovarCertificado(bearer);
+      if (bearer && licencia.tocaRenovar()) {
+        const nuevo = await renovarCertificado(bearer);
+        // Sin certificado nuevo y con el actual sin el director: otro intento en unos minutos
+        // (5, 15 y 60), no a la vuelta de 24 h (Codex, 2-dic-2026).
+        if (!nuevo && licencia.leer()?.datos?.director !== true) reintentarMantenimiento();
+      }
       if (bearer) avisarSiOtroProcesoNoConecta();
       // Y de paso, si hay versión nueva (para avisar en el chat aunque Claude lleve días abierto).
       import('../update.js').then((m) => m.checkForUpdate()).catch(() => {});

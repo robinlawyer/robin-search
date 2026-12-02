@@ -67,7 +67,6 @@ function senalDeCierre(sock) {
   sock.once('close', fin);
   return {
     esperar: () => {
-      if (sock.closed) { sock.off?.('close', fin); return Promise.resolve(); }
       const t = setTimeout(() => { sock.off?.('close', fin); listo(); }, 2000);
       t.unref?.();
       return p.then(() => clearTimeout(t));

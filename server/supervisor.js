@@ -394,7 +394,9 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
         fallosSinSaludo = 0;
         if (saludoInicializado) alHilo(saludoInicializado);
         vaciarCola();
-        if (listaServidaDeCache || listaDudosa) {
+        // Hilo nuevo: la lista que tiene Claude es del anterior y la de ficha_asunto depende del
+        // certificado, que pudo cambiar justo antes de la caída. Se le pide que la vuelva a leer.
+        if (herramientas || listaServidaDeCache || listaDudosa) {
           listaServidaDeCache = false;
           aClaude({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
         }
