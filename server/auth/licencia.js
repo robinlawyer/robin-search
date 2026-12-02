@@ -158,6 +158,13 @@ export function tocaRenovar(ahora = Date.now()) {
   return true;
 }
 
+// Apunta una petición de certificado hecha fuera de tocaRenovar (inicio de sesión): el reintento
+// propio cuenta los 5 min desde ella (Codex, 11.ª ronda).
+export function apuntarPeticion(ahora = Date.now()) {
+  _ultimoIntentoDirector = ahora;
+  _ultimaPeticion = ahora;
+}
+
 // Cuándo se podrá volver a pedir por el director o por falta de certificado (ms desde ahora), o
 // null si ya no toca: el certificado ya lo trae, ya se recibió con él o se agotaron los intentos.
 export function proximoIntentoDirector(ahora = Date.now()) {
@@ -169,4 +176,4 @@ export function proximoIntentoDirector(ahora = Date.now()) {
   return Math.max(0, _ultimoIntentoDirector + REINTENTO_DIRECTOR_MS - ahora);
 }
 
-export default { verificar, leer, guardar, borrar, derechoDeUso, tocaRenovar, proximoIntentoDirector, CLAVES_PUBLICAS };
+export default { verificar, leer, guardar, borrar, derechoDeUso, tocaRenovar, proximoIntentoDirector, apuntarPeticion, CLAVES_PUBLICAS };

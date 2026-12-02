@@ -874,6 +874,7 @@ function awaitAuthorizeUrl(timeoutMs = 6000) {
 // herramientas) que no termina con el director encendido deja programado el reintento propio
 // (5 min, con tope): Codex, 10.ª ronda — tras iniciar sesión no se reintentaba.
 export async function renovarCertificado(bearer) {
+  if (bearer) licencia.apuntarPeticion();
   const datos = await pedirCertificado(bearer);
   if (bearer && datos?.director !== true) reintentarPorDirector();
   return datos;
