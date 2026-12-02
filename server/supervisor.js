@@ -287,6 +287,11 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
     topeSaludo = null;
   };
   let herramientas = null; // la última respuesta a tools/list (para contestar con el hilo caído)
+  // Si se ha contestado tools/list desde la caché, o el hilo avisó de un cambio que la caché aún no
+  // tiene, al volver el hilo se le dice a Claude que vuelva a pedir la lista (ficha_asunto depende
+  // del certificado: Codex, 2-dic-2026).
+  let listaDudosa = false;
+  let listaServidaDeCache = false;
   const soloLectura = new Set();
   const pendientes = new Map(); // clave → { linea, id, metodo, herramienta, intentos, gen }
   const cola = []; // líneas de Claude que esperan a un hilo listo
@@ -356,6 +361,7 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
       return true;
     }
     if (p.metodo === 'tools/list' && herramientas) {
+      listaServidaDeCache = true;
       pendientes.delete(claveId(p.id));
       aClaude({ jsonrpc: '2.0', id: p.id, result: herramientas });
       return true;
@@ -375,6 +381,7 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
       registrar('warn', 'El motor escribió en la salida del protocolo algo que no es un mensaje', { bytes: linea.length });
       return;
     }
+    if (m.method === 'notifications/tools/list_changed') listaDudosa = true;
     if (m.id !== undefined && m.method === undefined) {
       if (idReplay !== null && m.id === idReplay) {
         idReplay = null;
@@ -387,6 +394,10 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
         fallosSinSaludo = 0;
         if (saludoInicializado) alHilo(saludoInicializado);
         vaciarCola();
+        if (listaServidaDeCache || listaDudosa) {
+          listaServidaDeCache = false;
+          aClaude({ jsonrpc: '2.0', method: 'notifications/tools/list_changed' });
+        }
         return;
       }
       const clave = claveId(m.id);
@@ -400,6 +411,7 @@ export function supervisarServidor({ raizIncluida = RAIZ_INCLUIDA, entrada = nul
         }
         if (p.metodo === 'tools/list' && m.result?.tools) {
           herramientas = m.result;
+          listaDudosa = false;
           soloLectura.clear();
           for (const t of m.result.tools) if (t?.annotations?.readOnlyHint === true || t?.annotations?.idempotentHint === true) soloLectura.add(t.name);
         }

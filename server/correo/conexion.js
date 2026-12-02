@@ -58,13 +58,21 @@ function pararReposo(puesto) {
 // Espera a que el socket de la conexión se cierre de verdad (como mucho 2 s) antes de soltar la
 // fila: si no, la orden siguiente abre otra mientras la anterior aún ocupa plaza en el servidor
 // (Codex, 2-dic-2026). `sock` se coge antes del LOGOUT: ImapFlow lo suelta al cerrar.
-function socketCerrado(sock) {
-  if (!sock || sock.closed || sock.destroyed && sock.readyState === 'closed') return Promise.resolve();
-  return new Promise((listo) => {
-    const t = setTimeout(listo, 2000);
-    t.unref?.();
-    sock.once('close', () => { clearTimeout(t); listo(); });
-  });
+// La señal se arma ANTES del LOGOUT (Codex, 2.ª ronda): si no, un socket ya destruido que aún
+// no ha emitido 'close' se daba por cerrado.
+function senalDeCierre(sock) {
+  if (!sock || sock.closed) return { esperar: () => Promise.resolve() };
+  let listo; const p = new Promise((r) => { listo = r; });
+  const fin = () => listo();
+  sock.once('close', fin);
+  return {
+    esperar: () => {
+      if (sock.closed) { sock.off?.('close', fin); return Promise.resolve(); }
+      const t = setTimeout(() => { sock.off?.('close', fin); listo(); }, 2000);
+      t.unref?.();
+      return p.then(() => clearTimeout(t));
+    },
+  };
 }
 
 // Cierra la conexión del puesto DENTRO de su fila de órdenes: así nunca se solapa un LOGOUT que
@@ -80,10 +88,10 @@ function cerrarEnFila(puesto, { soloSiOcioso = false } = {}) {
     // Un servidor que no contesta al LOGOUT no puede dejar la fila parada: a los 5 s se corta.
     let reloj;
     const tope = new Promise((_, no) => { reloj = setTimeout(() => no(new Error('logout sin respuesta')), LOGOUT_MS); });
-    const sock = c.socket;
+    const cierre = senalDeCierre(c.socket);
     try { await Promise.race([c.logout(), tope]); } catch { /* sin respuesta: se corta abajo */ } finally { clearTimeout(reloj); }
     try { c.close(); } catch { /* ya cerrada */ }
-    await socketCerrado(sock);
+    await cierre.esperar();
   });
   puesto.cola = hecho.then(() => undefined, () => undefined);
   return puesto.cola;

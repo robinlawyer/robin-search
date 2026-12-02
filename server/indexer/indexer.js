@@ -244,7 +244,7 @@ const EXT_NO_DOCUMENTO = new Set([
   '.js', '.css', '.map', '.woff', '.woff2', '.ttf', '.otf', '.mp3', '.mp4', '.mov', '.avi', '.wav',
 ]);
 const MAX_FORMATOS_FUERA = 12;      // los que se enseñan
-const MAX_FORMATOS_CONTADOS = 500;  // los que se cuentan (tope de memoria)
+const MAX_FORMATOS_CONTADOS = 20000; // los que se cuentan: todos en la práctica (tope de seguridad)
 
 // Los 12 más frecuentes, con la extensión como desempate: el mismo árbol da siempre el mismo
 // resumen, recorra en el orden que recorra (Codex, 2-dic-2026).

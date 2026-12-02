@@ -75,6 +75,7 @@ export function guardar(certificado) {
   }
   ensureDataDirs();
   fs.writeFileSync(ruta(), JSON.stringify({ certificado, recibido: new Date(Date.now()).toISOString() }), { mode: 0o600 });
+  _pedidoPorDirector = true;
   return datos;
 }
 
@@ -114,17 +115,20 @@ export function derechoDeUso(ahora = Date.now()) {
 
 // ¿Toca pedir otro? (más de 24 h desde el último, o ya en gracia, o sin certificado)
 // Un certificado sin el director de asunto (server/director.js) —de antes de la 1.14.0, o emitido
-// antes de que la cuenta lo tuviera (el director sale del piloto el 2-dic-2026)— se renueva una vez
-// por proceso, para que nadie espere a la vuelta de 24 h (hasta 48 h) para ver ficha_asunto. Solo
-// una vez: si el servidor sigue sin darlo, no se insiste hasta la renovación normal.
+// antes de que la cuenta lo tuviera (el director sale del piloto el 2-dic-2026)— se renueva en
+// cuanto arranca el proceso, para que nadie espere a la vuelta de 24 h (hasta 48 h) para ver
+// ficha_asunto. Si la petición falla (sin red), se reintenta como mucho cada 5 min; en cuanto se
+// guarda un certificado en este proceso, diga lo que diga, no se insiste hasta la renovación normal.
 let _pedidoPorDirector = false;
+let _ultimoIntentoDirector = 0;
+const REINTENTO_DIRECTOR_MS = 5 * 60 * 1000;
 export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
   if (!c) return true;
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
   if (ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA) return true;
-  if (c.datos.director !== true && !_pedidoPorDirector) {
-    _pedidoPorDirector = true;
+  if (c.datos.director !== true && !_pedidoPorDirector && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS) {
+    _ultimoIntentoDirector = ahora;
     return true;
   }
   return false;

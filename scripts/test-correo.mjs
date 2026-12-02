@@ -434,12 +434,15 @@ carpetas.olvidarCache();
     check('…y espera a que se libere el cierre antes de conectar', hecha.ms >= 250, `${hecha.ms} ms`);
     // Y un servidor que NO contesta al LOGOUT a tiempo (vence el plazo y se corta): la búsqueda
     // que llega entretanto espera al corte, sin dos conexiones a la vez.
+    // El servidor retiene la respuesta 3 s: si el cliente no respetara el plazo de 150 ms, la
+    // búsqueda tardaría eso; tiene que acabar mucho antes, con el LOGOUT aún sin contestar.
     conexion.fijarPlazoLogout(150);
-    buzon5.retenerLogout = 1000;
+    buzon5.retenerLogout = 3000;
     maxEnConexion = 0; busquedaDurante = null;
     buzon5.alLogout = () => {
       buzon5.alLogout = null;
-      busquedaDurante = buscarCorreos.handler({}).then((r2) => ({ r: datos(r2) }));
+      const t0 = Date.now();
+      busquedaDurante = buscarCorreos.handler({}).then((r2) => ({ r: datos(r2), ms: Date.now() - t0 }));
     };
     await buscarCorreos.handler({});
     await new Promise((r2) => setTimeout(r2, 700));
@@ -447,6 +450,7 @@ carpetas.olvidarCache();
     await new Promise((r2) => setTimeout(r2, 50));
     check('LOGOUT sin respuesta: se corta al vencer el plazo y la búsqueda siguiente no solapa conexiones',
       busquedaDurante !== null && maxEnConexion <= 1 && !hecha2.r.error, `máximo ${maxEnConexion}${hecha2.r.error ? ', ' + hecha2.r.error : ''}`);
+    check('…y respeta el plazo: no espera a que el servidor conteste', hecha2.ms > 0 && hecha2.ms < 1500, `${hecha2.ms} ms`);
     conexion.fijarPlazoLogout(5000);
     buzon5.retenerLogout = 0;
     s5.servidor.off('connection', alConectar);

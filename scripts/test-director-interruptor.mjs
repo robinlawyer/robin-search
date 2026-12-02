@@ -120,7 +120,13 @@ check('…y no se insiste en el mismo proceso', lic.tocaRenovar() === false);
 const lic2 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?otro-proceso');
 recibidoAhora({ director: false });
 check('certificado reciente con director false: toca renovar una vez', lic2.tocaRenovar() === true);
-check('…y tampoco se insiste', lic2.tocaRenovar() === false);
+check('…y no se repite antes de 5 min si la petición falló', lic2.tocaRenovar() === false);
+check('…pero sí pasados 5 min sin haber guardado ningún certificado', lic2.tocaRenovar(Date.now() + 6 * 60 * 1000) === true);
+const lic3 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?tercer-proceso');
+recibidoAhora({ director: false });
+check('con director false toca renovar', lic3.tocaRenovar() === true);
+lic3.guardar(JSON.parse(fs.readFileSync(LIC2, 'utf8')).certificado);
+check('guardado un certificado en el proceso (aunque diga false), no se insiste más', lic3.tocaRenovar(Date.now() + 60 * 60 * 1000) === false);
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');
