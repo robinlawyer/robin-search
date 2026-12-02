@@ -171,6 +171,13 @@ const t8 = Date.now();
 check('certificado viejo utilizable: la primera vez toca renovar', lic8.tocaRenovar(t8) === true);
 check('…a los 10 s, no (no se martillea el servidor)', lic8.tocaRenovar(t8 + 10_000) === false);
 check('…a los 5 min, otra vez sí', lic8.tocaRenovar(t8 + 5 * 60 * 1000 + 1) === true);
+check('reloj atrasado una hora tras la petición: no se aplaza la siguiente', lic8.tocaRenovar(t8 + 5 * 60 * 1000 + 1 - 3600 * 1000) === true);
+// Sin certificado (la primera petición falló): hay reintento de fondo a los 5 min (Codex, 9.ª ronda).
+const lic9 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?noveno-proceso');
+fs.rmSync(LIC2, { force: true });
+const t9 = Date.now();
+check('sin certificado toca pedirlo al momento', lic9.tocaRenovar(t9) === true);
+check('…y si falla, el reintento de fondo es a los 5 min', lic9.proximoIntentoDirector(t9) === 5 * 60 * 1000, String(lic9.proximoIntentoDirector(t9)));
 check('el temporizador del director vuelve a mirar cuándo toca al despertar', /const falta = licencia\.proximoIntentoDirector\(\)/.test(fuenteOauth));
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');

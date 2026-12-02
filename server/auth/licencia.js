@@ -127,18 +127,26 @@ const REINTENTO_DIRECTOR_MS = 5 * 60 * 1000;
 const MAX_INTENTOS_DIRECTOR = 6;   // por proceso: una cuenta sin el director no pide sin fin
 let _intentosDirector = 0;
 let _ultimaPeticion = 0;   // última vez que tocaRenovar dijo que sí (cualquier motivo)
+// Ha pasado `ms` desde `antes`, o el reloj ha ido hacia atrás (Codex, 9.ª ronda: un retroceso
+// de una hora aplazaba la siguiente petición 65 min).
+const pasado = (ahora, antes, ms) => ahora - antes >= ms || ahora < antes;
 export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
-  if (!c) return true;
+  if (!c) {
+    // Sin certificado se pide siempre al momento; queda apuntado para el reintento de fondo.
+    _ultimoIntentoDirector = ahora;
+    _ultimaPeticion = ahora;
+    return true;
+  }
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
   // Ordinaria: más de 24 h o a menos de 7 días de vencer. Mientras el certificado siga sirviendo,
   // entre una petición fallida y la siguiente pasan al menos 5 min (las herramientas la disparaban
   // en cada llamada: Codex, 8.ª ronda); sin certificado utilizable se pide al momento.
   const toca = ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA;
-  const ordinaria = toca && (ahora - _ultimaPeticion >= REINTENTO_DIRECTOR_MS || !derechoDeUso(ahora).ok);
+  const ordinaria = toca && (pasado(ahora, _ultimaPeticion, REINTENTO_DIRECTOR_MS) || !derechoDeUso(ahora).ok);
   const sinDirector = c.datos.director !== true;
   const porDirector = sinDirector && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
-    && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS;
+    && pasado(ahora, _ultimoIntentoDirector, REINTENTO_DIRECTOR_MS);
   if (!ordinaria && !porDirector) return false;
   _ultimaPeticion = ahora;
   // Toda petición con el certificado sin director fija el siguiente momento permitido del
@@ -150,11 +158,14 @@ export function tocaRenovar(ahora = Date.now()) {
   return true;
 }
 
-// Cuándo se podrá volver a pedir por el director (ms desde ahora), o null si ya no toca: el
-// certificado ya lo trae, ya se recibió con él o se agotaron los intentos de este proceso.
+// Cuándo se podrá volver a pedir por el director o por falta de certificado (ms desde ahora), o
+// null si ya no toca: el certificado ya lo trae, ya se recibió con él o se agotaron los intentos.
 export function proximoIntentoDirector(ahora = Date.now()) {
   const c = leer();
-  if (!c || c.datos.director === true || _pedidoPorDirector || _intentosDirector >= MAX_INTENTOS_DIRECTOR) return null;
+  // Sin certificado (la primera petición falló): también se reintenta de fondo, acotado por el
+  // tope de disparos del temporizador (Codex, 9.ª ronda).
+  if (c && (c.datos.director === true || _pedidoPorDirector || _intentosDirector >= MAX_INTENTOS_DIRECTOR)) return null;
+  if (ahora < _ultimoIntentoDirector) return 0;
   return Math.max(0, _ultimoIntentoDirector + REINTENTO_DIRECTOR_MS - ahora);
 }
 
