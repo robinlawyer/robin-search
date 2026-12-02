@@ -260,10 +260,18 @@ export async function conImap(fn, cuenta = null) {
         try { viejo?.close(); } catch { /* ya cerrada */ }
         if (puesto.cliente === viejo) puesto.cliente = null;
         await viejo?.robinCierre?.esperar();
+        let usado2 = null;
         try {
-          return await fn(await conectar(cfg, puesto), cfg);
+          usado2 = await conectar(cfg, puesto);
+          return await fn(usado2, cfg);
         } catch (err2) {
           if (err2 instanceof SinCuenta || MOTIVOS_PROPIOS.has(err2?.motivo)) throw err2;
+          // También el de reemplazo: cerrado y esperado antes de soltar la fila.
+          if (usado2 && esFatal(err2)) {
+            try { usado2.close(); } catch { /* ya cerrada */ }
+            if (puesto.cliente === usado2) puesto.cliente = null;
+            await usado2.robinCierre?.esperar();
+          }
           throw new FalloDeCorreo(err2);
         }
       }

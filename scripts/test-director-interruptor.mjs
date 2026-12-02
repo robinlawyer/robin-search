@@ -145,6 +145,14 @@ const prox = lic5.proximoIntentoDirector(t5);
 check('tras un intento sin director, el próximo es a los 5 min', prox === 5 * 60 * 1000, String(prox));
 for (let k = 1; k <= 6; k++) lic5.tocaRenovar(t5 + k * 6 * 60 * 1000);
 check('agotados los 6 intentos, ya no hay próximo', lic5.proximoIntentoDirector(t5 + 60 * 60 * 1000) === null);
+// Certificado VIEJO (más de 24 h) sin director cuya renovación falla: el reintento no puede ser
+// inmediato ni sin fin (Codex, 6.ª ronda; antes daba 0 ms una y otra vez).
+const lic6 = await import(pathToFileURL(path.join(REPO, 'server/auth/licencia.js')).href + '?sexto-proceso');
+fs.writeFileSync(LIC2, JSON.stringify({ recibido: new Date(Date.now() - 2 * DIA).toISOString(), certificado: firmar({ v: 1, kid: 'test', uso: true,
+  emitido: new Date(Date.now() - 2 * DIA).toISOString(), valido_hasta: new Date(Date.now() + 28 * DIA).toISOString(), director: false }) }));
+let t6 = Date.now(); const esperas = [];
+for (let k = 0; k < 10; k++) { lic6.tocaRenovar(t6); const d = lic6.proximoIntentoDirector(t6); esperas.push(d); if (d === null) break; t6 += d + 1000; }
+check('certificado viejo sin director: reintentos cada 5 min y se acaban', esperas.slice(0, -1).every((d) => d === 5 * 60 * 1000) && esperas.at(-1) === null && esperas.length <= 7, JSON.stringify(esperas));
 // ficha_asunto vuelve a mirar el permiso DESPUÉS de autorizar (la autorización puede renovarlo).
 const fuenteFicha = fs.readFileSync(path.join(REPO, 'server/tools/ficha_asunto.js'), 'utf8');
 const iAuth = fuenteFicha.indexOf('await ensureAuthorized()');

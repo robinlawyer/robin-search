@@ -130,14 +130,19 @@ export function tocaRenovar(ahora = Date.now()) {
   const c = leer();
   if (!c) return true;
   const recibido = c.recibido ? Date.parse(c.recibido) : 0;
-  if (ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA) return true;
-  if (c.datos.director !== true && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
-      && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS) {
+  const ordinaria = ahora - recibido > DIA || ahora > Date.parse(c.datos.valido_hasta) - 7 * DIA;
+  const sinDirector = c.datos.director !== true;
+  const porDirector = sinDirector && !_pedidoPorDirector && _intentosDirector < MAX_INTENTOS_DIRECTOR
+    && ahora - _ultimoIntentoDirector >= REINTENTO_DIRECTOR_MS;
+  if (!ordinaria && !porDirector) return false;
+  // Toda petición con el certificado sin director cuenta en el presupuesto y fija el siguiente
+  // momento permitido, también la ordinaria: si no, un certificado viejo cuya renovación falla
+  // reprogramaba el reintento al segundo, sin fin (Codex, 6.ª ronda).
+  if (sinDirector) {
     _ultimoIntentoDirector = ahora;
     _intentosDirector += 1;
-    return true;
   }
-  return false;
+  return true;
 }
 
 // Cuándo se podrá volver a pedir por el director (ms desde ahora), o null si ya no toca: el
